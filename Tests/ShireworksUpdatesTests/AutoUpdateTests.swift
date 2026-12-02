@@ -362,5 +362,30 @@ final class AutoUpdateTests: XCTestCase {
         try await responder.look()
         XCTAssertEqual(calls, 1)
     }
+
+    /// An install that failed (the app refused the bundle) is done with: the
+    /// same build handed over again calls the hook again in the same
+    /// process, with no relaunch, and once.
+    func testTheSameBuildHandedOverAgainAfterAFailureIsHookedAgain() async throws {
+        let store = store(), system = FakeSystem()
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Applications")
+        let bundle = URL(fileURLWithPath: "/tmp/Offers/Visor.app")
+        try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.offered], to: .handedOver, bundle: bundle)
+        var calls = 0
+        let responder = responder(store, system: system, installHook: { _ in calls += 1 })
+        try await responder.launched()
+        XCTAssertEqual(calls, 1)
+        try await responder.installFailed("spctl: File created by an AppSandbox, exec/open not allowed")
+        let failed = try await store.offer(bundleID: visor)
+        XCTAssertEqual(failed?.state, .failed)
+        try await responder.look()
+        XCTAssertEqual(calls, 1, "a failed offer isn't hooked")
+
+        // Handed over again: hooked again, once.
+        try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.failed], to: .handedOver, bundle: bundle)
+        try await responder.look()
+        try await responder.look()
+        XCTAssertEqual(calls, 2)
+    }
 }
 

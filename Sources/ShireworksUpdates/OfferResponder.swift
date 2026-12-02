@@ -27,7 +27,9 @@ public final class OfferResponder {
     /// doesn't ask the handler twice.
     private var busy: Set<String> = []
     /// The offers (version and build) whose install hook this process has
-    /// called: once each, however long the app waits before installing.
+    /// called: once each, however long the app waits before installing,
+    /// until that install fails (`installFailed`), when the same build
+    /// handed over again is hooked again.
     private var hooked: Set<String> = []
 
     public convenience init(store: AppGroupStore, app: InstalledApp, installer: UpdateInstaller, system: any UpdateSystem,
@@ -128,7 +130,7 @@ public final class OfferResponder {
             await system.databaseChanged()
             if decision == .goAhead { try await goAhead(offer) }
         case .handedOver:
-            guard let installHook, hooked.insert("\(offer.version) \(offer.build ?? "")").inserted else { return }
+            guard let installHook, hooked.insert(Self.hookKey(offer)).inserted else { return }
             await installHook(offer)
         default:
             return
@@ -174,14 +176,20 @@ public final class OfferResponder {
     /// The app's own install failed (it refused the bundle, or its new build
     /// didn't stay up and the old one is back), saying why.
     public func installFailed(_ note: String) async throws {
-        guard let offer = try await store.offer(bundleID: app.bundleID),
-              try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build,
+        guard let offer = try await store.offer(bundleID: app.bundleID) else { return }
+        // Done with: the same build handed over again (Applications
+        // offering it once more) calls the hook again, in this process.
+        hooked.remove(Self.hookKey(offer))
+        guard try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build,
                                         from: [.installMyself, .handedOver, .installing, .installed, .failed], to: .failed, note: note,
                                         bundle: offer.bundle, bundleSHA256: offer.bundleSHA256, bundleName: offer.bundleName) else { return }
         await system.databaseChanged()
     }
 
     // MARK: Inside
+
+    /// An offer as `hooked` keeps it: its version and build.
+    static func hookKey(_ offer: UpdateOffer) -> String { "\(offer.version) \(offer.build ?? "")" }
 
     /// What a launch says of an offer under way: the build running is the
     /// one offered (or newer), so it's installed; after the app's own
