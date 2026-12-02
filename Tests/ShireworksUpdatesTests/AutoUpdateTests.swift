@@ -387,5 +387,29 @@ final class AutoUpdateTests: XCTestCase {
         try await responder.look()
         XCTAssertEqual(calls, 2)
     }
+
+    /// The same build offered anew (its own offered_at) is another offer:
+    /// hooked again even though this process never heard its install fail
+    /// (refused before saying so, or ended mid-install).
+    func testTheSameBuildOfferedAnewIsHookedAgain() async throws {
+        let store = store(at: 1_000), system = FakeSystem()
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Applications")
+        let bundle = URL(fileURLWithPath: "/tmp/Offers/Visor.app")
+        try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.offered], to: .handedOver, bundle: bundle)
+        var calls = 0
+        let responder = responder(store, system: system, installHook: { _ in calls += 1 })
+        try await responder.launched()
+        XCTAssertEqual(calls, 1)
+        // Failed, as another process said it.
+        try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.handedOver], to: .failed)
+
+        // Offered anew, later, and handed over.
+        let later = self.store(at: 2_000)
+        _ = try await later.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Applications", byPerson: true)
+        try await later.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.offered], to: .handedOver, bundle: bundle)
+        try await responder.look()
+        try await responder.look()
+        XCTAssertEqual(calls, 2)
+    }
 }
 
