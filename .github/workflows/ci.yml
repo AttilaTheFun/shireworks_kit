@@ -1,6 +1,8 @@
-# Shireworks Kit's CI. The repository is public, so it runs on GitHub's
-# hosted runners alone: Linux tests on every pull request and on main (the
-# Mac's run when a release is proposed: release.yml).
+# Shireworks Kit's CI: Linux tests on every pull request and on main (the Mac's run when a release is proposed:
+# release.yml). On Nimbus' self-hosted runners (`[self-hosted, shireworks_kit-ci]`, Logan, 2026-12-12: every CI job
+# on Nimbus): single-use Linux containers of Swift 6.4.2's image that take no fork's pull request, get no secret and no
+# token that writes, and reach only the hosts Nimbus lists for shireworks_kit. A fork's pull request (GitHub gives it no
+# secrets) runs on GitHub's runner, in the same image by digest, as isomer's does.
 name: CI
 on:
   pull_request:
@@ -12,7 +14,23 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  linux:
+  # A pull request from a branch of this repository, and main: on Nimbus.
+  linux-nimbus:
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, shireworks_kit-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: swift build --build-tests
+      - run: swift test
+
+  # A fork's pull request: on GitHub's runner, in Swift's image by digest.
+  linux-github:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     container:
       image: swift:6.4.2-noble@sha256:23d9b28ad97fb1cf1999edc3a0cb265ee915ed42299a9344e7173d5a6d2b05f4
@@ -21,3 +39,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: swift build --build-tests
       - run: swift test
+
+  # The required check: one check named linux, whichever runner built it. It passes when exactly one of the two ran
+  # and passed, the other skipped; a failed, cancelled or missing build fails it (two jobs both named linux would make
+  # two checks, the skipped one counted as passed). On GitHub's runner: a fork's pull request reaches no Nimbus runner.
+  linux:
+    if: always()
+    needs: [linux-nimbus, linux-github]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The tests passed
+        env:
+          ON_NIMBUS: ${{ needs.linux-nimbus.result }}
+          ON_GITHUB: ${{ needs.linux-github.result }}
+        run: |
+          echo "linux-nimbus: $ON_NIMBUS, linux-github: $ON_GITHUB"
+          case "$ON_NIMBUS/$ON_GITHUB" in
+            success/skipped | skipped/success) exit 0 ;;
+            *) exit 1 ;;
+          esac
