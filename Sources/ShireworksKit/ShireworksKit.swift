@@ -4,6 +4,7 @@
 // sign-in, issues client and composer they file with. The installer
 // service's rules (ShireworksUpdatesInstall) aren't among them: only that
 // service links them.
+import Foundation
 @_exported import GitHubAuth
 @_exported import GitHubIssues
 @_exported import IssueComposer
@@ -45,5 +46,21 @@ public enum ShireworksKit {
         isStarted = true
         startCrashes(crashes)
         startUpdates(appGroup)
+    }
+
+    /// `start`, with the kit's files (crashes, the shake report's draft)
+    /// kept in `storageDirectory` instead of the app's own folders: an
+    /// unsandboxed app's app group container (KitStorage; Nimbus,
+    /// 2026-12-16). It holds for every configuration made after (`.main`:
+    /// the shake report's that `.shireworks()` makes too), so call this at
+    /// launch, before any view. A `crashes` given with its own
+    /// `storeDirectory` keeps it.
+    @MainActor
+    public static func start(crashes: CrashesConfiguration? = nil, appGroup: String? = nil, storageDirectory: URL) {
+        guard !isStarted else { return }
+        KitStorage.appDirectory = storageDirectory
+        var crashes = crashes ?? .main
+        if crashes.storeDirectory == nil { crashes.storeDirectory = storageDirectory }
+        start(crashes: crashes, appGroup: appGroup)
     }
 }
