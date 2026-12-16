@@ -162,7 +162,7 @@ public final class ShakeReport {
         self.client = client
         let name = repository.replacingOccurrences(of: "/", with: "_")
         composer = IssueComposerModel(
-            store: draftStore ?? FileDraftStore(name: "shake-report-\(name)"),
+            store: draftStore ?? FileDraftStore(name: "shake-report-\(name)", in: configuration.draftsDirectory),
             upload: { attachment in
                 try await client.uploadAttachment(
                     repository: repository, name: attachment.name,

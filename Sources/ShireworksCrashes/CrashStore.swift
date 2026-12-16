@@ -16,8 +16,10 @@ public struct CrashStore: Sendable {
 
     /// The app's own folder (above): `name`, the bundle id or else the
     /// process' name, keeps one app's crashes from another's.
-    public static func standard(name: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) -> CrashStore {
-        CrashStore(folder: dataFolder.appendingPathComponent("ShireworksCrashes", isDirectory: true)
+    /// `directory`: where the app keeps the kit's files instead (CrashesConfiguration.storeDirectory).
+    public static func standard(name: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName,
+                                in directory: URL? = nil) -> CrashStore {
+        CrashStore(folder: (directory ?? dataFolder).appendingPathComponent("ShireworksCrashes", isDirectory: true)
             .appendingPathComponent(name, isDirectory: true))
     }
 

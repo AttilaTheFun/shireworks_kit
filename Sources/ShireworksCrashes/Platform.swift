@@ -85,8 +85,13 @@ enum Platform {
         #endif
     }
 
-    /// Where the recorder keeps its files: the app's own caches folder.
-    static func recorderFolder(name: String) -> URL {
+    /// Where the recorder keeps its files: the app's own caches folder, or under the directory the app gives
+    /// (`ShireworksCrashes/recorder/<name>`, beside the store's `ShireworksCrashes/<name>`).
+    static func recorderFolder(name: String, in directory: URL? = nil) -> URL {
+        if let directory {
+            return directory.appendingPathComponent("ShireworksCrashes", isDirectory: true)
+                .appendingPathComponent("recorder", isDirectory: true).appendingPathComponent(name, isDirectory: true)
+        }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return caches.appendingPathComponent("ShireworksCrashes", isDirectory: true).appendingPathComponent(name, isDirectory: true)

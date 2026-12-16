@@ -1,4 +1,5 @@
 import Foundation
+import GitHubAuth
 
 /// How ShakeKit reports, from the host's Info.plist (stamped by its CI) or
 /// given in code. Whether it reports at all is the shared sign-in's to say
@@ -22,6 +23,9 @@ public struct ShakeKitConfiguration: Sendable, Equatable {
     public var labels: [String]
     /// Extra patterns (regular expressions) blanked out of the logs.
     public var redactions: [String]
+    /// Where the report's draft is kept (`ShakeKit/Drafts/` under it); nil for the app's own Application Support.
+    /// An unsandboxed app gives its app group's container (KitStorage).
+    public var draftsDirectory: URL?
 
     public init(
         scope: String = Self.defaultScope,
@@ -29,7 +33,8 @@ public struct ShakeKitConfiguration: Sendable, Equatable {
         logLimit: Int = 40_000,
         logSubsystems: [String] = [],
         labels: [String] = ["shake-report"],
-        redactions: [String] = []
+        redactions: [String] = [],
+        draftsDirectory: URL? = nil
     ) {
         self.scope = scope
         self.logWindow = logWindow
@@ -37,17 +42,20 @@ public struct ShakeKitConfiguration: Sendable, Equatable {
         self.logSubsystems = logSubsystems
         self.labels = labels
         self.redactions = redactions
+        self.draftsDirectory = draftsDirectory
     }
 
     /// The configuration an Info.plist gives: its `ShakeKitScope` where set
-    /// (a value a build didn't fill in, `$(…)`, counts as none), the default
-    /// otherwise.
+    /// (a value a build didn't fill in, `$(…)`, counts as none), and
+    /// `ShireworksStorageAppGroup`'s container as `draftsDirectory`
+    /// (KitStorage); the defaults otherwise.
     public static func from(info: [String: Any]?) -> ShakeKitConfiguration {
         var configuration = ShakeKitConfiguration()
         if let text = (info?[scopeKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty, !text.hasPrefix("$(") {
             configuration.scope = text
         }
+        configuration.draftsDirectory = KitStorage.directory(info: info)
         return configuration
     }
 

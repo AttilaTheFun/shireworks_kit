@@ -19,9 +19,11 @@ public struct FileDraftStore: DraftStore {
     }
 
     /// `<Application Support>/ShakeKit/Drafts/<name>.json` in the app's own
-    /// container.
-    public init(name: String) {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    /// container, or `<directory>/ShakeKit/Drafts/<name>.json` where the app
+    /// gives a directory for the kit's files (an unsandboxed app's app group
+    /// container, so nothing goes in the user's ~/Library).
+    public init(name: String, in directory: URL? = nil) {
+        let base = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         self.init(url: base.appendingPathComponent("ShakeKit/Drafts/\(name).json"))
     }

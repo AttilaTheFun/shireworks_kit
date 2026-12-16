@@ -82,7 +82,11 @@ public struct MacWatchSystem: WatchSystem {
         let done = DispatchSemaphore(value: 0)
         var request = URLRequest(url: url)
         request.timeoutInterval = 5
-        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
+        // Ephemeral: an unsandboxed process's shared session writes ~/Library/Caches and HTTPStorages (Nimbus,
+        // 2026-12-16: nothing outside its containers).
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.dataTask(with: request) { _, response, _ in
             if response is HTTPURLResponse { answered.set() }
             done.signal()
         }
