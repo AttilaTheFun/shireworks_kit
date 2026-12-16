@@ -52,11 +52,13 @@ public enum ShireworksCrashes {
     @discardableResult
     public static func start(
         configuration: CrashesConfiguration = .main,
-        store: CrashStore = .standard(),
+        store: CrashStore? = nil,
         shared: GitHubSharedSignIn? = .main,
         send: @escaping GitHubTransport.Send = GitHubTransport.network
     ) -> Bool {
         guard !isStarted, Platform.isSupported else { return isStarted }
+        // The app's own store, in the directory its configuration gives where it gives one.
+        let store = store ?? .standard(in: configuration.storeDirectory)
 
         if configuration.files, let repository = configuration.repository, let signIn = Platform.sharedSignIn(shared) {
             credentials = signIn
@@ -76,7 +78,7 @@ public enum ShireworksCrashes {
         let name = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         // The runs' before: each crash kept (and let go by the recorder), or
         // left with the recorder where it can't be kept now.
-        isStarted = Platform.startCrashRecorder(folder: Platform.recorderFolder(name: name)) { record in
+        isStarted = Platform.startCrashRecorder(folder: Platform.recorderFolder(name: name, in: configuration.storeDirectory)) { record in
             guard let report = CrashRecording.report(from: record, executable: executable) else { return true }
             return (try? store.add(report)) != nil
         }

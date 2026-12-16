@@ -1,4 +1,5 @@
 import Foundation
+import GitHubAuth
 
 /// How Crashes files, from the host's Info.plist (stamped by its CI) or
 /// given in code. Whether it files at all is the shared sign-in's to say
@@ -30,6 +31,10 @@ public struct CrashesConfiguration: Sendable, Equatable {
     /// they may carry what the user typed or saw, which redaction can't
     /// tell apart, and a public repository's issues are anyone's to read.
     public var publicDetails: Bool
+    /// Where the crashes are kept (the store and the recorder's folder, under `ShireworksCrashes/`); nil for the app's
+    /// own Application Support and Caches. An unsandboxed app gives its app group's container, so nothing is written
+    /// in the user's ~/Library (KitStorage).
+    public var storeDirectory: URL?
 
     public init(
         repository: String? = nil,
@@ -38,7 +43,8 @@ public struct CrashesConfiguration: Sendable, Equatable {
         maxStored: Int = 20,
         maxAge: TimeInterval = 30 * 24 * 60 * 60,
         files: Bool = true,
-        publicDetails: Bool = false
+        publicDetails: Bool = false,
+        storeDirectory: URL? = nil
     ) {
         self.repository = repository
         self.labels = labels
@@ -47,11 +53,13 @@ public struct CrashesConfiguration: Sendable, Equatable {
         self.maxAge = maxAge
         self.files = files
         self.publicDetails = publicDetails
+        self.storeDirectory = storeDirectory
     }
 
     /// The configuration an Info.plist gives: its `ShireworksRepository`
     /// where set (a value a build didn't fill in, `$(…)`, counts as none),
-    /// and `ShireworksCrashesPublicDetails` where it's the Boolean true; the
+    /// `ShireworksCrashesPublicDetails` where it's the Boolean true, and
+    /// `ShireworksStorageAppGroup`'s container as `storeDirectory` (KitStorage); the
     /// defaults otherwise.
     public static func from(info: [String: Any]?) -> CrashesConfiguration {
         var configuration = CrashesConfiguration()
@@ -60,6 +68,7 @@ public struct CrashesConfiguration: Sendable, Equatable {
             configuration.repository = text
         }
         configuration.publicDetails = info?[publicDetailsKey] as? Bool == true
+        configuration.storeDirectory = KitStorage.directory(info: info)
         return configuration
     }
 
