@@ -64,17 +64,19 @@ final class AdHocContainerTests: XCTestCase {
     }
 
     /// The whole path through `appGroup`: a stubbed team-signed build never opens the variable's folder.
-    func testAppGroupOpensTheFolderOnlyForAnAdHocBuild() throws {
+    func testAppGroupOpensTheFolderOnlyForAnAdHocBuild() async throws {
         setenv(AppGroupStore.containerVariable, folder.path, 1)
         AppGroupStore.runningCode = { .team("ABCDE12345") }
         if let store = try? AppGroupStore.appGroup("group.example.none") {
-            XCTAssertNotEqual(store.fileURL.deletingLastPathComponent().path, folder.path)
+            let file = await store.fileURL
+            XCTAssertNotEqual(file.deletingLastPathComponent().path, folder.path)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
 
         AppGroupStore.runningCode = { .adHoc }
         let store = try AppGroupStore.appGroup("group.example.none")
-        XCTAssertEqual(store.fileURL, folder.appendingPathComponent(AppGroupStore.fileName))
+        let file = await store.fileURL
+        XCTAssertEqual(file, folder.appendingPathComponent(AppGroupStore.fileName))
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
