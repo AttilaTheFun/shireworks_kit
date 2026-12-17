@@ -280,7 +280,7 @@ entitlements (stamped in by the same CI), and:
   `UpdateKitAppGroupContainer` default (`-UpdateKitAppGroupContainer
   <path>`), an absolute path. Only code whose signature, as SecCode reads
   it, has no team honours it, and it says so loudly (a fault in the log,
-  and on stderr) each time; a team-signed build ignores it. A sandboxed app
+  and on stderr, naming `.adHoc` or `.noTeam`) each time; a team-signed build ignores it. A sandboxed app
   also needs a temporary exception for the folder in its test build's
   entitlements, never in a release's.
 

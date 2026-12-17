@@ -18,12 +18,15 @@ enum RunningSignature {
         return classify(info)
     }
 
-    /// A team identifier makes it a team's; none, a team-less build's: ad hoc, signed with a certificate not Apple's (a
-    /// test Mac's own, which only an Apple-issued one gives a team), or not signed at all. A release (Developer ID, the
-    /// App Store) always has its team.
+    /// A team identifier makes it a team's. With none: ad hoc (the ad hoc flag, or no signature at all), else signed
+    /// with a certificate not Apple's (a test Mac's own; only an Apple-issued one gives a team), `.noTeam`. A release
+    /// (Developer ID, the App Store) always has its team.
     static func classify(_ info: [String: Any]) -> AppGroupStore.RunningCode {
         if let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty { return .team(team) }
-        return .noTeam
+        let flags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        let adHoc = flags & SecCodeSignatureFlags.adhoc.rawValue != 0
+        let signed = info[kSecCodeInfoIdentifier as String] != nil
+        return adHoc || !signed ? .adHoc : .noTeam
     }
 }
 #endif
