@@ -59,7 +59,6 @@ public struct ShakeKitConfiguration: Sendable, Equatable {
         return configuration
     }
 
-    /// The main bundle's.
     /// The main bundle's, its draft where `ShireworksKit.start(storageDirectory:)` said, if it did.
     public static var main: ShakeKitConfiguration {
         var configuration = from(info: Bundle.main.infoDictionary)

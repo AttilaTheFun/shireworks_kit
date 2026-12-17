@@ -257,13 +257,26 @@ public actor AppGroupStore {
     }
 
     /// Offers an app an older build to roll back to (a person's asking, in Shireworks), replacing its offer unless one is
-    /// under way (gone ahead, handed over, installing): the offer made, or nil. Only for an app that answers rollbacks
-    /// (`answersRollbacks`): one that doesn't takes an older build for no offer.
+    /// under way (gone ahead, handed over, installing): the offer made, or nil. Refused (`RollbackRefused`) unless the
+    /// build installed is one that said it answers rollbacks (`answersRollbacks`), and the build offered is older than
+    /// it: an app that doesn't answer them takes an older build for no offer, and would never drain (Manager's review
+    /// of #16: the store refuses, not each caller).
     public func offerRollback(bundleID: String, version: String, build: String?, offeredBy: String,
                               restoreState: Bool) throws -> UpdateOffer? {
         let time = now()
+        let offered = AppVersion(version, build: build)
         return try withConnection { connection in
             try connection.transaction(.immediate) { connection in
+                let app = try connection.query("SELECT installed_version, installed_build, answers_rollbacks_version FROM apps WHERE bundle_id = ?1",
+                                               bundleID) { row in (row.text(0), row.text(1), row.text(2)) }.first
+                guard let installedVersion = app?.0 else { throw RollbackRefused(bundleID: bundleID, reason: .notInstalled) }
+                let installed = AppVersion(installedVersion, build: app?.1)
+                guard app?.2 == installed.description else {
+                    throw RollbackRefused(bundleID: bundleID, reason: .doesNotAnswer(installed: installed))
+                }
+                guard offered < installed else {
+                    throw RollbackRefused(bundleID: bundleID, reason: .notOlder(offered: offered, installed: installed))
+                }
                 if let existing = try Self.offer(bundleID, connection),
                    ![.offered, .deferred, .declined, .installed, .failed].contains(existing.state) { return nil }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
@@ -415,6 +428,30 @@ public actor AppGroupStore {
         try connection.query("SELECT bundle_id, version, build, requested_by, requested_at FROM requests ORDER BY requested_at, bundle_id") { row in
             InstallRequest(bundleID: row.text(0) ?? "", version: row.text(1) ?? "", build: row.text(2), requestedBy: row.text(3) ?? "",
                            requestedAt: Date(timeIntervalSince1970: row.double(4)))
+        }
+    }
+}
+
+/// Why `AppGroupStore.offerRollback` made no offer: the app isn't recorded as installed, its installed build doesn't
+/// answer rollbacks (built with a Shireworks Kit before 0.5.0), or the build offered isn't older than it.
+public struct RollbackRefused: Error, LocalizedError, Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        case notInstalled
+        case doesNotAnswer(installed: AppVersion)
+        case notOlder(offered: AppVersion, installed: AppVersion)
+    }
+
+    public let bundleID: String
+    public let reason: Reason
+
+    public var errorDescription: String? {
+        switch reason {
+        case .notInstalled:
+            "\(bundleID) isn't installed here, so there's nothing to roll back."
+        case .doesNotAnswer(let installed):
+            "\(bundleID) \(installed) can't be rolled back from here: it doesn't answer rollbacks (it needs Shireworks Kit 0.5.0 or later)."
+        case .notOlder(let offered, let installed):
+            "\(offered) isn't older than \(bundleID) \(installed), so it's no rollback."
         }
     }
 }

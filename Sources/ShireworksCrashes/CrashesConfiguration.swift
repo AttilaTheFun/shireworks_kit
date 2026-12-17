@@ -72,7 +72,6 @@ public struct CrashesConfiguration: Sendable, Equatable {
         return configuration
     }
 
-    /// The main bundle's.
     /// The main bundle's, its stores where `ShireworksKit.start(storageDirectory:)` said, if it did.
     public static var main: CrashesConfiguration {
         var configuration = from(info: Bundle.main.infoDictionary)
