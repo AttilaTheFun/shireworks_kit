@@ -73,6 +73,14 @@ enum StoreSchema {
         """
         ALTER TABLE offers ADD COLUMN requested_by_person INTEGER NOT NULL DEFAULT 0;
         """,
+        // 6: rollbacks (shireworks_kit 0.5.0): an offer's kind (an offer from before is an update) and whether the app
+        // restores its older build's state; and the version of an app that said it answers rollbacks, so a build
+        // rolled back to (which may not) isn't taken at the newer one's word.
+        """
+        ALTER TABLE offers ADD COLUMN kind TEXT NOT NULL DEFAULT 'update';
+        ALTER TABLE offers ADD COLUMN restore_state INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE apps ADD COLUMN answers_rollbacks_version TEXT;
+        """,
     ]
 
     /// Write-ahead logging, so one app reads while another writes (the mode

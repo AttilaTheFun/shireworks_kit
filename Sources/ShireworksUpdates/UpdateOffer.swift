@@ -35,6 +35,17 @@ public struct UpdateOffer: Sendable, Equatable {
         public var isSettled: Bool { [.declined, .installed, .failed].contains(self) }
     }
 
+    /// What an offer is: a newer build, or an older one to roll back to (Nimbus, 2026-12-17: a release that broke CI,
+    /// rolled back from Shireworks).
+    public enum Kind: String, Sendable, CaseIterable {
+        /// A newer build than the one running.
+        case update
+        /// An older build, the app put back to it: offered only to an app that said it answers rollbacks
+        /// (`AppGroupStore.recordAnswersRollbacks`). The app drains as for an update, and, with `restoreState`, puts back
+        /// the state the older build left before saying go ahead (or declines, saying why it can't).
+        case rollback
+    }
+
     public var bundleID: String
     public var version: String
     public var build: String?
@@ -59,10 +70,15 @@ public struct UpdateOffer: Sendable, Equatable {
     /// Whether a person asked for it (Install or Update in Shireworks),
     /// rather than "Update automatically" making it.
     public var byPerson: Bool
+    /// An update, or a rollback to an older build.
+    public var kind: Kind
+    /// A rollback's: the app puts back the state its older build left before it says go ahead (its state's format
+    /// differs between the two builds). Never for an update.
+    public var restoreState: Bool
 
     public init(bundleID: String, version: String, build: String?, state: State = .offered, note: String? = nil, bundle: URL? = nil,
                 bundleSHA256: String? = nil, bundleName: String? = nil, offeredBy: String, offeredAt: Date, updatedAt: Date? = nil,
-                byPerson: Bool = false) {
+                byPerson: Bool = false, kind: Kind = .update, restoreState: Bool = false) {
         self.bundleID = bundleID
         self.version = version
         self.build = build
@@ -75,9 +91,23 @@ public struct UpdateOffer: Sendable, Equatable {
         self.offeredAt = offeredAt
         self.updatedAt = updatedAt ?? offeredAt
         self.byPerson = byPerson
+        self.kind = kind
+        self.restoreState = kind == .rollback && restoreState
     }
 
     public var appVersion: AppVersion { AppVersion(version, build: build) }
+
+    /// Whether it's an offer to an app running `running`: a newer build for an update, an older one for a rollback.
+    public func isOffered(to running: AppVersion) -> Bool {
+        kind == .rollback ? appVersion < running : running < appVersion
+    }
+
+    /// Whether `running` is what it offered, once it's under way: an update's build or a newer one; a rollback's
+    /// build exactly.
+    public func isInstalled(by running: AppVersion) -> Bool {
+        // Exactly (AppVersion's ==, in which a build that isn't known doesn't decide).
+        kind == .rollback ? running == appVersion : appVersion <= running
+    }
 }
 
 /// An app's answer to an offer, from its handler

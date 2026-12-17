@@ -91,6 +91,8 @@ public final class OfferResponder {
     /// looks at the offer as it stands.
     public func launched() async throws {
         try await store.recordAnswersOffers(bundleID: app.bundleID, installsFromZip: installsFromZip)
+        // Rollback offers too (0.5.0), said with this build's version: a build rolled back to says for itself.
+        try await store.recordAnswersRollbacks(bundleID: app.bundleID, version: app.appVersion)
         if let offer = try await store.offer(bundleID: app.bundleID) {
             try await settle(offer)
         }
@@ -107,8 +109,8 @@ public final class OfferResponder {
         defer { busy.remove(Self.key(offer)) }
         switch offer.state {
         case .offered, .deferred:
-            // One of a build that isn't newer than this one is no offer.
-            guard app.appVersion < offer.appVersion else {
+            // One of a build that isn't newer than this one is no offer; a rollback's, one that isn't older.
+            guard offer.isOffered(to: app.appVersion) else {
                 try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: [offer.state],
                                           to: .installed)
                 await system.databaseChanged()
@@ -148,8 +150,9 @@ public final class OfferResponder {
     @discardableResult
     public func readyToUpdate() async throws -> String? {
         guard let offer = try await store.offer(bundleID: app.bundleID) else { return "no offer for \(app.bundleID)" }
-        guard app.appVersion < offer.appVersion else {
-            return "the offer of \(offer.version) is \(offer.state.rawValue), and \(app.appVersion) runs, which isn't older"
+        guard offer.isOffered(to: app.appVersion) else {
+            return "the offer of \(offer.version) is \(offer.state.rawValue), and \(app.appVersion) runs, which isn't "
+                + (offer.kind == .rollback ? "newer" : "older")
         }
         switch offer.state {
         case .deferred:
@@ -203,7 +206,7 @@ public final class OfferResponder {
     /// bundle) may put the old build back after the new one started (Visor's
     /// relauncher, within two minutes).
     func settle(_ offer: UpdateOffer) async throws {
-        if offer.state == .installed, offer.bundle != nil, app.appVersion < offer.appVersion {
+        if offer.state == .installed, offer.bundle != nil, offer.kind == .update, app.appVersion < offer.appVersion {
             try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: [.installed],
                                       to: .failed, note: "\(app.appVersion) is running again after \(offer.appVersion) was installed",
                                       bundle: offer.bundle, bundleSHA256: offer.bundleSHA256, bundleName: offer.bundleName)
@@ -212,7 +215,7 @@ public final class OfferResponder {
         }
         let states: Set<UpdateOffer.State> = [.goAhead, .handedOver, .installing]
         guard states.contains(offer.state) else { return }
-        if app.appVersion >= offer.appVersion {
+        if offer.isInstalled(by: app.appVersion) {
             try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: states, to: .installed,
                                       bundle: offer.bundle, bundleSHA256: offer.bundleSHA256, bundleName: offer.bundleName)
         } else if offer.state == .installing {

@@ -23,7 +23,7 @@ final class AppGroupStoreTests: XCTestCase {
         XCTAssertEqual(records, [])
         let database = try Database(path: temporary.file.path)
         XCTAssertEqual(try database.query("PRAGMA journal_mode") { $0.text(0) }, ["wal"])
-        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [5])
+        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [6])
     }
 
     func testTheInstalledBuildIsWrittenOnlyWhenItDiffers() async throws {
