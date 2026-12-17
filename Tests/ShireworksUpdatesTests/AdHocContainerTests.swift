@@ -1,4 +1,4 @@
-#if canImport(Darwin)
+#if os(macOS)
 import Foundation
 @testable import ShireworksUpdates
 import Security
