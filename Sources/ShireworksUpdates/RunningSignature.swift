@@ -1,7 +1,8 @@
-#if canImport(Darwin)
+#if os(macOS)
 import Foundation
 import Security
 
+/// (SecCode is macOS's alone: an iPhone app keeps the plain app group.)
 /// The running code's signer, read from its signature with SecCode (never from its Info.plist or anything else the
 /// bundle could claim): a team's identifier, ad hoc (signed with no team, or not signed at all), or unreadable.
 enum RunningSignature {

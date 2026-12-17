@@ -50,8 +50,9 @@ public actor AppGroupStore {
     /// rollback's, 2026-12-17) gives the database a folder instead:
     /// `UPDATEKIT_APP_GROUP_CONTAINER` (or `-UpdateKitAppGroupContainer`), an
     /// absolute path, used only by ad hoc code and logged loudly whenever it
-    /// is. A team-signed build never honours it.
+    /// is, on a Mac alone (SecCode is macOS's). A team-signed build never honours it.
     public static func appGroup(_ given: String? = nil) throws -> AppGroupStore {
+        #if os(macOS)
         if let folder = adHocContainer(environment: ProcessInfo.processInfo.environment, defaults: .standard, code: runningCode) {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -60,6 +61,7 @@ public actor AppGroupStore {
             }
             return AppGroupStore(fileURL: folder.appendingPathComponent(fileName))
         }
+        #endif
         guard let identifier = given ?? UpdateKitInfo.mainAppGroup else { throw AppGroupStoreError.noAppGroup }
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier) else {
             throw AppGroupStoreError.noContainer(appGroup: identifier)
@@ -67,6 +69,7 @@ public actor AppGroupStore {
         return AppGroupStore(fileURL: container.appendingPathComponent(fileName))
     }
 
+    #if os(macOS)
     /// What signed the running code, as SecCode says: a team, ad hoc (no team), or unreadable.
     enum RunningCode: Equatable, Sendable {
         case team(String)
@@ -102,6 +105,7 @@ public actor AppGroupStore {
         FileHandle.standardError.write(Data((words + "\n").utf8))
         return URL(fileURLWithPath: named, isDirectory: true)
     }
+    #endif
     #else
     /// The database in a folder standing for an app group's container: the
     /// one `UPDATEKIT_APP_GROUP_CONTAINER` names, else the user's data folder's
