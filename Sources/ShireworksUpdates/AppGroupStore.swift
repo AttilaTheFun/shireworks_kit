@@ -1,5 +1,8 @@
 import Foundation
 import SwiftSQL
+#if canImport(Darwin)
+import os
+#endif
 
 /// The database Applications and the apps it distributes share, in their
 /// app group's container: each app's newest build, which Applications
@@ -30,24 +33,76 @@ public actor AppGroupStore {
         self.now = now
     }
 
+    /// The variable naming the folder that stands for the app group's
+    /// container where there are no app groups (Linux, Windows): a test or a
+    /// headless build sets it. On a Mac only ad hoc code honours it (`appGroup`).
+    public static let containerVariable = "UPDATEKIT_APP_GROUP_CONTAINER"
+
     #if canImport(Darwin)
     /// The database in an app group's container: the one given, else the
     /// one the app's Info.plist names (`UpdateKitInfo`). Throws when there
     /// is none, or the app has no such container: its entitlements and
     /// profile don't grant the group.
+    ///
+    /// An ad hoc build (its running code signed with no team: SecCode's
+    /// signing information, never anything the bundle says) can't hold an
+    /// app group, so a test of two apps' offers on a throwaway test Mac (a
+    /// rollback's, 2026-12-17) gives the database a folder instead:
+    /// `UPDATEKIT_APP_GROUP_CONTAINER` (or `-UpdateKitAppGroupContainer`), an
+    /// absolute path, used only by ad hoc code and logged loudly whenever it
+    /// is. A team-signed build never honours it.
     public static func appGroup(_ given: String? = nil) throws -> AppGroupStore {
+        if let folder = adHocContainer(environment: ProcessInfo.processInfo.environment, defaults: .standard, code: runningCode) {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            } catch {
+                throw AppGroupStoreError.noContainer(appGroup: folder.path)
+            }
+            return AppGroupStore(fileURL: folder.appendingPathComponent(fileName))
+        }
         guard let identifier = given ?? UpdateKitInfo.mainAppGroup else { throw AppGroupStoreError.noAppGroup }
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier) else {
             throw AppGroupStoreError.noContainer(appGroup: identifier)
         }
         return AppGroupStore(fileURL: container.appendingPathComponent(fileName))
     }
-    #else
-    /// The variable naming the folder that stands for the app group's
-    /// container where there are no app groups (Linux, Windows): a test or a
-    /// headless build sets it.
-    public static let containerVariable = "UPDATEKIT_APP_GROUP_CONTAINER"
 
+    /// What signed the running code, as SecCode says: a team, ad hoc (no team), or unreadable.
+    enum RunningCode: Equatable, Sendable {
+        case team(String)
+        case adHoc
+        case unreadable
+    }
+
+    /// The running code's signer (tests replace it).
+    nonisolated(unsafe) static var runningCode: @Sendable () -> RunningCode = { RunningSignature.current() }
+
+    /// The defaults key (a launch argument, `-UpdateKitAppGroupContainer <path>`) beside the variable.
+    public static let containerDefaultsKey = "UpdateKitAppGroupContainer"
+
+    /// The folder an ad hoc build's database goes in: the variable's, else the default's, an absolute path; nil for
+    /// any other code (a team's, or one whose signature can't be read) or none given. Logged loudly when used.
+    static func adHocContainer(environment: [String: String], defaults: UserDefaults, code: () -> RunningCode) -> URL? {
+        let named = environment[containerVariable].flatMap { $0.isEmpty ? nil : $0 }
+            ?? defaults.string(forKey: containerDefaultsKey).flatMap { $0.isEmpty ? nil : $0 }
+        guard let named else { return nil }
+        let signer = code()
+        guard signer == .adHoc else {
+            Logger(subsystem: "UpdateKit", category: "store").error(
+                "\(containerVariable, privacy: .public) ignored: this build isn't ad hoc (\(String(describing: signer), privacy: .public))")
+            return nil
+        }
+        guard named.hasPrefix("/") else {
+            Logger(subsystem: "UpdateKit", category: "store").error(
+                "\(containerVariable, privacy: .public) ignored: not an absolute path")
+            return nil
+        }
+        let words = "UpdateKit: an ad hoc build's shared database is in \(named), not an app group (\(containerVariable)): a test's, never a release's."
+        Logger(subsystem: "UpdateKit", category: "store").fault("\(words, privacy: .public)")
+        FileHandle.standardError.write(Data((words + "\n").utf8))
+        return URL(fileURLWithPath: named, isDirectory: true)
+    }
+    #else
     /// The database in a folder standing for an app group's container: the
     /// one `UPDATEKIT_APP_GROUP_CONTAINER` names, else the user's data folder's
     /// (`$XDG_DATA_HOME`, or ~/.local/share) folder of the group's name, made
