@@ -1,0 +1,1 @@
+- Updates on a Mac: the shared database's test folder (`UPDATEKIT_APP_GROUP_CONTAINER`, 0.5.1) is honoured by any build whose signature has no team: ad hoc as before, and now one signed with a certificate not Apple's (a test Mac's own, made for one run), which reads as no team and before was ignored. A team-signed build, every release, still ignores it.

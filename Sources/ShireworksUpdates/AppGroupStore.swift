@@ -70,10 +70,10 @@ public actor AppGroupStore {
     }
 
     #if os(macOS)
-    /// What signed the running code, as SecCode says: a team, ad hoc (no team), or unreadable.
+    /// What signed the running code, as SecCode says: a team, no team (ad hoc, or a certificate not Apple's), or unreadable.
     enum RunningCode: Equatable, Sendable {
         case team(String)
-        case adHoc
+        case noTeam
         case unreadable
     }
 
@@ -90,9 +90,9 @@ public actor AppGroupStore {
             ?? defaults.string(forKey: containerDefaultsKey).flatMap { $0.isEmpty ? nil : $0 }
         guard let named else { return nil }
         let signer = code()
-        guard signer == .adHoc else {
+        guard signer == .noTeam else {
             Logger(subsystem: "UpdateKit", category: "store").error(
-                "\(containerVariable, privacy: .public) ignored: this build isn't ad hoc (\(String(describing: signer), privacy: .public))")
+                "\(containerVariable, privacy: .public) ignored: this build is a team's (\(String(describing: signer), privacy: .public))")
             return nil
         }
         guard named.hasPrefix("/") else {
@@ -100,7 +100,7 @@ public actor AppGroupStore {
                 "\(containerVariable, privacy: .public) ignored: not an absolute path")
             return nil
         }
-        let words = "UpdateKit: an ad hoc build's shared database is in \(named), not an app group (\(containerVariable)): a test's, never a release's."
+        let words = "UpdateKit: a build signed with no team has its shared database in \(named), not an app group (\(containerVariable)): a test's, never a release's."
         Logger(subsystem: "UpdateKit", category: "store").fault("\(words, privacy: .public)")
         FileHandle.standardError.write(Data((words + "\n").utf8))
         return URL(fileURLWithPath: named, isDirectory: true)

@@ -29,13 +29,13 @@ final class AdHocContainerTests: XCTestCase {
     private var variable: [String: String] { [AppGroupStore.containerVariable: folder.path] }
 
     func testAnAdHocBuildHonoursTheVariable() {
-        XCTAssertEqual(AppGroupStore.adHocContainer(environment: variable, defaults: defaults, code: { .adHoc })?.path,
+        XCTAssertEqual(AppGroupStore.adHocContainer(environment: variable, defaults: defaults, code: { .noTeam })?.path,
                        folder.path)
     }
 
     func testAnAdHocBuildHonoursTheDefault() {
         defaults.set(folder.path, forKey: AppGroupStore.containerDefaultsKey)
-        XCTAssertEqual(AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { .adHoc })?.path,
+        XCTAssertEqual(AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { .noTeam })?.path,
                        folder.path)
     }
 
@@ -51,15 +51,15 @@ final class AdHocContainerTests: XCTestCase {
 
     func testARelativePathOrNoneIsIgnored() {
         XCTAssertNil(AppGroupStore.adHocContainer(environment: [AppGroupStore.containerVariable: "relative/folder"],
-                                                  defaults: defaults, code: { .adHoc }))
+                                                  defaults: defaults, code: { .noTeam }))
         XCTAssertNil(AppGroupStore.adHocContainer(environment: [AppGroupStore.containerVariable: ""],
-                                                  defaults: defaults, code: { .adHoc }))
-        XCTAssertNil(AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { .adHoc }))
+                                                  defaults: defaults, code: { .noTeam }))
+        XCTAssertNil(AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { .noTeam }))
     }
 
     func testTheSignerIsAskedOnlyWhenAFolderIsNamed() {
         var asked = false
-        _ = AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { asked = true; return .adHoc })
+        _ = AppGroupStore.adHocContainer(environment: [:], defaults: defaults, code: { asked = true; return .noTeam })
         XCTAssertFalse(asked)
     }
 
@@ -73,7 +73,7 @@ final class AdHocContainerTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
 
-        AppGroupStore.runningCode = { .adHoc }
+        AppGroupStore.runningCode = { .noTeam }
         let store = try AppGroupStore.appGroup("group.example.none")
         let file = await store.fileURL
         XCTAssertEqual(file, folder.appendingPathComponent(AppGroupStore.fileName))
@@ -86,13 +86,15 @@ final class AdHocContainerTests: XCTestCase {
                        .team("ABCDE12345"))
         XCTAssertEqual(RunningSignature.classify([kSecCodeInfoIdentifier as String: "com.example.app",
                                                   kSecCodeInfoFlags as String: NSNumber(value: SecCodeSignatureFlags.adhoc.rawValue)]),
-                       .adHoc)
-        XCTAssertEqual(RunningSignature.classify([:]), .adHoc)
-        XCTAssertEqual(RunningSignature.classify([kSecCodeInfoIdentifier as String: "com.example.app"]), .unreadable)
+                       .noTeam)
+        XCTAssertEqual(RunningSignature.classify([:]), .noTeam)
+        // Signed with a certificate not Apple's (a test Mac's own): no team, no ad hoc flag. Shireworks Kit 0.5.2: no team.
+        XCTAssertEqual(RunningSignature.classify([kSecCodeInfoIdentifier as String: "com.example.app"]), .noTeam)
+        XCTAssertEqual(RunningSignature.classify([kSecCodeInfoIdentifier as String: "com.example.app",
+                                                  kSecCodeInfoTeamIdentifier as String: ""]), .noTeam)
     }
 
-    /// The test runner's own signature is read without a crash (Apple's xctest has no team and no ad hoc flag: it
-    /// reads as neither, and would ignore the override).
+    /// The test runner's own signature is read without a crash (Apple's xctest has no team: it reads as noTeam).
     func testTheRunningCodeIsRead() {
         print("running code: \(RunningSignature.current())")
     }

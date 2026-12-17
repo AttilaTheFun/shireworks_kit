@@ -4,7 +4,8 @@ import Security
 
 /// (SecCode is macOS's alone: an iPhone app keeps the plain app group.)
 /// The running code's signer, read from its signature with SecCode (never from its Info.plist or anything else the
-/// bundle could claim): a team's identifier, ad hoc (signed with no team, or not signed at all), or unreadable.
+/// bundle could claim): a team's identifier, or no team (ad hoc, a certificate not Apple's, or no signature at all), or
+/// unreadable.
 enum RunningSignature {
     static func current() -> AppGroupStore.RunningCode {
         var code: SecCode?
@@ -17,13 +18,12 @@ enum RunningSignature {
         return classify(info)
     }
 
-    /// A team identifier makes it a team's; none, with the ad hoc flag or no signature at all, ad hoc.
+    /// A team identifier makes it a team's; none, a team-less build's: ad hoc, signed with a certificate not Apple's (a
+    /// test Mac's own, which only an Apple-issued one gives a team), or not signed at all. A release (Developer ID, the
+    /// App Store) always has its team.
     static func classify(_ info: [String: Any]) -> AppGroupStore.RunningCode {
         if let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty { return .team(team) }
-        let flags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
-        let adHoc = flags & SecCodeSignatureFlags.adhoc.rawValue != 0
-        let signed = info[kSecCodeInfoIdentifier as String] != nil
-        return adHoc || !signed ? .adHoc : .unreadable
+        return .noTeam
     }
 }
 #endif
