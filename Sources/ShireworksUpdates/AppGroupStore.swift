@@ -70,11 +70,17 @@ public actor AppGroupStore {
     }
 
     #if os(macOS)
-    /// What signed the running code, as SecCode says: a team, ad hoc (no team), or unreadable.
+    /// What signed the running code, as SecCode says: a team; no team, ad hoc (or not signed at all); no team, signed
+    /// with a certificate not Apple's (a test Mac's own, 0.5.2); or unreadable.
     enum RunningCode: Equatable, Sendable {
         case team(String)
         case adHoc
+        case noTeam
         case unreadable
+
+        /// Whether it may name the shared database's folder: a build with no team, ad hoc or not; never a team's or
+        /// one whose signature can't be read.
+        var mayNameFolder: Bool { self == .adHoc || self == .noTeam }
     }
 
     /// The running code's signer (tests replace it).
@@ -83,16 +89,16 @@ public actor AppGroupStore {
     /// The defaults key (a launch argument, `-UpdateKitAppGroupContainer <path>`) beside the variable.
     public static let containerDefaultsKey = "UpdateKitAppGroupContainer"
 
-    /// The folder an ad hoc build's database goes in: the variable's, else the default's, an absolute path; nil for
+    /// The folder a build with no team (ad hoc, or a test certificate's) has its database in: the variable's, else the default's, an absolute path; nil for
     /// any other code (a team's, or one whose signature can't be read) or none given. Logged loudly when used.
     static func adHocContainer(environment: [String: String], defaults: UserDefaults, code: () -> RunningCode) -> URL? {
         let named = environment[containerVariable].flatMap { $0.isEmpty ? nil : $0 }
             ?? defaults.string(forKey: containerDefaultsKey).flatMap { $0.isEmpty ? nil : $0 }
         guard let named else { return nil }
         let signer = code()
-        guard signer == .adHoc else {
+        guard signer.mayNameFolder else {
             Logger(subsystem: "UpdateKit", category: "store").error(
-                "\(containerVariable, privacy: .public) ignored: this build isn't ad hoc (\(String(describing: signer), privacy: .public))")
+                "\(containerVariable, privacy: .public) ignored: this build's signature is \(String(describing: signer), privacy: .public), not one with no team")
             return nil
         }
         guard named.hasPrefix("/") else {
@@ -100,10 +106,17 @@ public actor AppGroupStore {
                 "\(containerVariable, privacy: .public) ignored: not an absolute path")
             return nil
         }
-        let words = "UpdateKit: an ad hoc build's shared database is in \(named), not an app group (\(containerVariable)): a test's, never a release's."
+        let words = notice(folder: named, signer: signer)
         Logger(subsystem: "UpdateKit", category: "store").fault("\(words, privacy: .public)")
         FileHandle.standardError.write(Data((words + "\n").utf8))
         return URL(fileURLWithPath: named, isDirectory: true)
+    }
+
+    /// The loud line when the folder is used, naming which case let it: `.adHoc` or `.noTeam`.
+    static func notice(folder: String, signer: RunningCode) -> String {
+        let which = signer == .adHoc ? ".adHoc (ad hoc, no team)" : ".noTeam (signed with no team identifier)"
+        return "UpdateKit: this build's signature is \(which): its shared database is in \(folder), not an app group "
+            + "(\(containerVariable)): a test's, never a release's."
     }
     #endif
     #else

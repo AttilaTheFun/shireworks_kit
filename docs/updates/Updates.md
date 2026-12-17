@@ -272,14 +272,15 @@ entitlements (stamped in by the same CI), and:
   profiles folder, is what makes it silent.
 - **Without the container** (no entitlement, no profile) `start` logs why
   and does nothing: the app runs as before.
-- **An ad hoc build on a test Mac** (0.5.1, 2026-12-17): an app signed with
-  no team can't hold an app group, so a test of two apps' offers (a
+- **A build with no team on a test Mac** (0.5.1; 0.5.2 counts a test
+  certificate's signature too, 2026-12-17): an app signed with no team (ad
+  hoc, or with a certificate not Apple's) can't hold an app group, so a test of two apps' offers (a
   rollback's, say) names a folder for the database instead:
   `UPDATEKIT_APP_GROUP_CONTAINER` in the environment, or the
   `UpdateKitAppGroupContainer` default (`-UpdateKitAppGroupContainer
   <path>`), an absolute path. Only code whose signature, as SecCode reads
   it, has no team honours it, and it says so loudly (a fault in the log,
-  and on stderr) each time; a team-signed build ignores it. A sandboxed app
+  and on stderr, naming `.adHoc` or `.noTeam`) each time; a team-signed build ignores it. A sandboxed app
   also needs a temporary exception for the folder in its test build's
   entitlements, never in a release's.
 
