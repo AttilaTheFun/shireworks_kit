@@ -235,6 +235,49 @@ public actor AppGroupStore {
         }
     }
 
+    /// Says that this app, running `version`, answers rollback offers (shireworks_kit 0.5.0 and later), at its launch.
+    public func recordAnswersRollbacks(bundleID: String, version: AppVersion) throws {
+        let time = now().timeIntervalSince1970
+        let said = version.description
+        try withConnection { connection in
+            try connection.run("""
+                INSERT INTO apps (bundle_id, answers_rollbacks_version, updated_at) VALUES (?1, ?2, ?3)
+                ON CONFLICT (bundle_id) DO UPDATE SET answers_rollbacks_version = ?2 WHERE answers_rollbacks_version IS NOT ?2
+                """, bundleID, said, time)
+        }
+    }
+
+    /// Whether an app running `installed` said, running that very build, that it answers rollbacks: a build rolled back
+    /// to with an older kit never said so, whatever the newer one did.
+    public func answersRollbacks(bundleID: String, installed: AppVersion) throws -> Bool {
+        try withConnection { connection in
+            try connection.query("SELECT answers_rollbacks_version FROM apps WHERE bundle_id = ?1", bundleID) { $0.text(0) }
+                .first.flatMap { $0 } == installed.description
+        }
+    }
+
+    /// Offers an app an older build to roll back to (a person's asking, in Shireworks), replacing its offer unless one is
+    /// under way (gone ahead, handed over, installing): the offer made, or nil. Only for an app that answers rollbacks
+    /// (`answersRollbacks`): one that doesn't takes an older build for no offer.
+    public func offerRollback(bundleID: String, version: String, build: String?, offeredBy: String,
+                              restoreState: Bool) throws -> UpdateOffer? {
+        let time = now()
+        return try withConnection { connection in
+            try connection.transaction(.immediate) { connection in
+                if let existing = try Self.offer(bundleID, connection),
+                   ![.offered, .deferred, .declined, .installed, .failed].contains(existing.state) { return nil }
+                let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
+                                        byPerson: true, kind: .rollback, restoreState: restoreState)
+                try connection.run("""
+                    INSERT OR REPLACE INTO offers (bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at,
+                        requested_by_person, kind, restore_state)
+                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, 1, 'rollback', ?7)
+                    """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, restoreState ? 1 : 0)
+                return offer
+            }
+        }
+    }
+
     /// Whether an app has said it answers offers.
     public func answersOffers(bundleID: String) throws -> Bool {
         try withConnection { connection in
@@ -352,7 +395,7 @@ public actor AppGroupStore {
     }
 
     private static let offerColumns =
-        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person"
+        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person, kind, restore_state"
 
     private static func offer(_ bundleID: String, _ connection: Connection) throws -> UpdateOffer? {
         try connection.query("SELECT \(offerColumns) FROM offers WHERE bundle_id = ?1", bundleID, row: offer).first
@@ -364,7 +407,8 @@ public actor AppGroupStore {
                     bundle: row.text(5).map { URL(fileURLWithPath: $0) }, bundleSHA256: row.text(9), bundleName: row.text(10),
                     offeredBy: row.text(6) ?? "",
                     offeredAt: Date(timeIntervalSince1970: row.double(7)), updatedAt: Date(timeIntervalSince1970: row.double(8)),
-                    byPerson: row.int(11) == 1)
+                    byPerson: row.int(11) == 1, kind: UpdateOffer.Kind(rawValue: row.text(12) ?? "") ?? .update,
+                    restoreState: row.int(13) == 1)
     }
 
     private static func requests(_ connection: Connection) throws -> [InstallRequest] {

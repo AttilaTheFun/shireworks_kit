@@ -31,10 +31,10 @@ final class AutoUpdateTests: XCTestCase {
 
     // MARK: The database
 
-    func testTheDatabaseMovesToItsFifthMigration() async throws {
+    func testTheDatabaseMovesToItsSixthMigration() async throws {
         _ = try await store().records()
         let database = try Database(path: temporary.file.path)
-        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [5])
+        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [6])
     }
 
     func testAnAppSaysItTakesItsBuildAsItsZip() async throws {
@@ -59,7 +59,7 @@ final class AutoUpdateTests: XCTestCase {
         XCTAssertTrue(fromZip)
     }
 
-    func testADatabaseAtTheThirdMigrationKeepsItsOffersThroughTheFifth() async throws {
+    func testADatabaseAtTheThirdMigrationKeepsItsOffersThroughTheLatest() async throws {
         // A database the third migration left, with an app and an offer in it.
         try FileManager.default.createDirectory(at: temporary.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let database = try Database(path: temporary.file.path)
@@ -83,7 +83,7 @@ final class AutoUpdateTests: XCTestCase {
         let fromZip = try await store.installsFromZip(bundleID: visor)
         XCTAssertFalse(fromZip)
         XCTAssertEqual(offer?.byPerson, false, "an offer from before migration 5 was no person's")
-        XCTAssertEqual(try Database(path: temporary.file.path).query("PRAGMA user_version") { $0.int(0) }, [5])
+        XCTAssertEqual(try Database(path: temporary.file.path).query("PRAGMA user_version") { $0.int(0) }, [StoreSchema.migrations.count])
     }
 
     func testAZipHandedOverCarriesItsSHA256AndName() async throws {
@@ -411,5 +411,90 @@ final class AutoUpdateTests: XCTestCase {
         try await responder.look()
         XCTAssertEqual(calls, 2)
     }
-}
 
+    // MARK: Rollbacks (0.5.0)
+
+    /// An app says, with its version, that it answers rollbacks; a build rolled back to doesn't speak for itself
+    /// until it says so: the newer build's word isn't taken for it.
+    func testAnAppAnswersRollbacksOnlyForTheBuildThatSaidSo() async throws {
+        let store = store(), system = FakeSystem()
+        try await responder(store, running: "0.62.1", system: system).launched()
+        var answers = try await store.answersRollbacks(bundleID: visor, installed: AppVersion("0.62.1", build: "1"))
+        XCTAssertTrue(answers)
+        answers = try await store.answersRollbacks(bundleID: visor, installed: AppVersion("0.61.1", build: "1"))
+        XCTAssertFalse(answers, "0.61.1, rolled back to, never said it")
+    }
+
+    /// A rollback: an older build, offered to an app that answers rollbacks; its handler is asked (seeing the kind and
+    /// whether to restore state), goes ahead, and the older build running settles it as installed.
+    func testARollbackOfAnOlderBuildIsAnsweredAndSettledByThatBuild() async throws {
+        let store = store(), system = FakeSystem()
+        let made = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                 restoreState: true)
+        XCTAssertEqual(made?.kind, .rollback)
+        var seen: [String] = []
+        let responder = responder(store, running: "0.39.2", system: system, handler: { offer in
+            seen.append("\(offer.kind.rawValue) \(offer.version) restore=\(offer.restoreState)")
+            return .goAhead
+        })
+        try await responder.launched()
+        XCTAssertEqual(seen, ["rollback 0.39.1 restore=true"])
+        var offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .goAhead)
+        XCTAssertEqual(offer?.kind, .rollback)
+        let requests = try await store.installRequests()
+        XCTAssertEqual(requests.map(\.version), ["0.39.1"])
+        // The newer build still running hasn't installed it.
+        try await self.responder(store, running: "0.39.2", system: system).launched()
+        offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .goAhead)
+        // The older one running has.
+        try await self.responder(store, running: "0.39.1", system: system).launched()
+        offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .installed)
+    }
+
+    /// The handler declines (no state to restore): the offer says why, and nothing is installed.
+    func testARollbackDeclinedSaysWhy() async throws {
+        let store = store(), system = FakeSystem()
+        _ = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                          restoreState: true)
+        try await responder(store, running: "0.39.2", system: system, handler: { _ in
+            .decline(reason: "no State.before-0.39.2 to restore")
+        }).launched()
+        let offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .declined)
+        XCTAssertEqual(offer?.note, "no State.before-0.39.2 to restore")
+        let requests = try await store.installRequests()
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    /// An update of an older build is still no offer (as before); a rollback of a newer one is none either.
+    func testOnlyAnUpdateOfANewerOrARollbackOfAnOlderBuildIsAnOffer() async throws {
+        let store = store(), system = FakeSystem()
+        _ = try await store.makeOffer(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks")
+        try await responder(store, running: "0.39.2", system: system).launched()
+        var offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .installed)
+        _ = try await store.offerRollback(bundleID: visor, version: "0.40.0", build: "1", offeredBy: "com.example.Shireworks",
+                                          restoreState: false)
+        try await responder(store, running: "0.39.2", system: system).launched()
+        offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .installed)
+        XCTAssertFalse(offer?.restoreState ?? true)
+    }
+
+    /// A rollback replaces a waiting or settled offer, never one under way.
+    func testARollbackNeverReplacesAnOfferUnderWay() async throws {
+        let store = store()
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Applications")
+        _ = try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.offered], to: .goAhead)
+        let refused = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                    restoreState: false)
+        XCTAssertNil(refused)
+        _ = try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.goAhead], to: .installed)
+        let made = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                 restoreState: false)
+        XCTAssertEqual(made?.kind, .rollback)
+    }
+}
