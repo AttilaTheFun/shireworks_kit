@@ -414,6 +414,49 @@ final class AutoUpdateTests: XCTestCase {
 
     // MARK: Rollbacks (0.5.0)
 
+    /// The app as Shireworks finds it before a rollback: `running` installed, and that build said it answers rollbacks.
+    private func installedAnswering(_ store: AppGroupStore, running: String) async throws {
+        _ = try await store.recordInstalled(bundleID: visor, version: running, build: "1")
+        try await store.recordAnswersRollbacks(bundleID: visor, version: AppVersion(running, build: "1"))
+    }
+
+    /// The store refuses a rollback the app couldn't answer (Manager's review of #16): none installed, an installed
+    /// build that never said it answers rollbacks (a build rolled back to, with an older kit), or a build not older.
+    func testARollbackIsRefusedUnlessTheInstalledBuildAnswersItAndItsOlder() async throws {
+        let store = store()
+        func refusal() async -> RollbackRefused.Reason? {
+            do {
+                _ = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                  restoreState: false)
+                return nil
+            } catch let refused as RollbackRefused {
+                return refused.reason
+            } catch {
+                return nil
+            }
+        }
+        var reason = await refusal()
+        XCTAssertEqual(reason, .notInstalled)
+        _ = try await store.recordInstalled(bundleID: visor, version: "0.39.2", build: "1")
+        reason = await refusal()
+        XCTAssertEqual(reason, .doesNotAnswer(installed: AppVersion("0.39.2", build: "1")))
+        // The newer build said so, but 0.39.2 is what's installed now.
+        try await store.recordAnswersRollbacks(bundleID: visor, version: AppVersion("0.40.0", build: "1"))
+        reason = await refusal()
+        XCTAssertEqual(reason, .doesNotAnswer(installed: AppVersion("0.39.2", build: "1")))
+        try await store.recordAnswersRollbacks(bundleID: visor, version: AppVersion("0.39.2", build: "1"))
+        reason = await refusal()
+        XCTAssertNil(reason)
+        do {
+            _ = try await store.offerRollback(bundleID: visor, version: "0.39.3", build: "1", offeredBy: "com.example.Shireworks",
+                                              restoreState: false)
+            XCTFail("a newer build is no rollback")
+        } catch let refused as RollbackRefused {
+            XCTAssertEqual(refused.reason, .notOlder(offered: AppVersion("0.39.3", build: "1"), installed: AppVersion("0.39.2", build: "1")))
+            XCTAssertTrue(refused.localizedDescription.contains("isn't older"))
+        }
+    }
+
     /// An app says, with its version, that it answers rollbacks; a build rolled back to doesn't speak for itself
     /// until it says so: the newer build's word isn't taken for it.
     func testAnAppAnswersRollbacksOnlyForTheBuildThatSaidSo() async throws {
@@ -429,6 +472,7 @@ final class AutoUpdateTests: XCTestCase {
     /// whether to restore state), goes ahead, and the older build running settles it as installed.
     func testARollbackOfAnOlderBuildIsAnsweredAndSettledByThatBuild() async throws {
         let store = store(), system = FakeSystem()
+        try await installedAnswering(store, running: "0.39.2")
         let made = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
                                                  restoreState: true)
         XCTAssertEqual(made?.kind, .rollback)
@@ -457,6 +501,7 @@ final class AutoUpdateTests: XCTestCase {
     /// The handler declines (no state to restore): the offer says why, and nothing is installed.
     func testARollbackDeclinedSaysWhy() async throws {
         let store = store(), system = FakeSystem()
+        try await installedAnswering(store, running: "0.39.2")
         _ = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
                                           restoreState: true)
         try await responder(store, running: "0.39.2", system: system, handler: { _ in
@@ -469,24 +514,20 @@ final class AutoUpdateTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
     }
 
-    /// An update of an older build is still no offer (as before); a rollback of a newer one is none either.
-    func testOnlyAnUpdateOfANewerOrARollbackOfAnOlderBuildIsAnOffer() async throws {
+    /// An update of an older build is still no offer (as before); a rollback of a newer one isn't made at all (above).
+    func testAnUpdateOfAnOlderBuildIsStillNoOffer() async throws {
         let store = store(), system = FakeSystem()
         _ = try await store.makeOffer(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks")
         try await responder(store, running: "0.39.2", system: system).launched()
-        var offer = try await store.offer(bundleID: visor)
+        let offer = try await store.offer(bundleID: visor)
         XCTAssertEqual(offer?.state, .installed)
-        _ = try await store.offerRollback(bundleID: visor, version: "0.40.0", build: "1", offeredBy: "com.example.Shireworks",
-                                          restoreState: false)
-        try await responder(store, running: "0.39.2", system: system).launched()
-        offer = try await store.offer(bundleID: visor)
-        XCTAssertEqual(offer?.state, .installed)
-        XCTAssertFalse(offer?.restoreState ?? true)
+        XCTAssertEqual(offer?.kind, .update)
     }
 
     /// A rollback replaces a waiting or settled offer, never one under way.
     func testARollbackNeverReplacesAnOfferUnderWay() async throws {
         let store = store()
+        try await installedAnswering(store, running: "0.40.1")
         _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Applications")
         _ = try await store.moveOffer(bundleID: visor, version: "0.40.1", build: "1", from: [.offered], to: .goAhead)
         let refused = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
