@@ -6,8 +6,9 @@
 # entries, which the owner releases in Reviews. The Linux tests and the proof
 # on Nimbus' self-hosted runners (`[self-hosted, shireworks_kit-ci]`, Logan,
 # 2026-12-12: every CI job on Nimbus), in Swift 6.4.2's image; the Mac's tests
-# on GitHub's macOS runner until Nimbus' macOS VMs take them (juicebox's
-# docs/ci-burn-down.md); the draft made on Nimbus too, with the job's token
+# and the iOS Simulator builds in juicebox, on Nimbus' `ci` runner (local/ci;
+# Logan, 2026-12-21: every job on the Nimbus ci image, juicebox first; the
+# installer's MacInstallTests pass there); the draft made on Nimbus too, with the job's token
 # (contents: write, for main's dispatch alone) and build_tools' `release`
 # (Swift's image has no gh or curl).
 name: Release
@@ -37,25 +38,31 @@ jobs:
         if: always()
         with: { name: linux-log, path: linux.log, retention-days: 1 }
   macos:
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: [self-hosted, ci]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: swift build --build-tests
-      # The installer's tests on real signed apps (Updates' MacInstallTests) run here alone.
-      - shell: bash
-        run: set -o pipefail; swift test --skip-build 2>&1 | tee macos.log
+      # The tests, the installer's on real signed apps (Updates' MacInstallTests) among them.
+      - name: macOS (juicebox)
+        shell: bash
+        run: |
+          juicebox-ci up
+          juicebox-ci run -- swift build --build-tests
+          set -o pipefail; juicebox-ci run -- swift test --skip-build 2>&1 | tee macos.log
       # Each library as an app would take it, for the iOS Simulator: the umbrella (every capability) and the
-      # installer's rules, which it leaves out.
-      - shell: bash
+      # installer's rules, which it leaves out. (Derived data in the workspace, which the Mac sees.)
+      - name: The libraries for the iOS Simulator (juicebox)
+        shell: bash
         run: |
           set -o pipefail
           for scheme in ShireworksKit ShireworksUpdatesInstall; do
             echo "::group::$scheme for the iOS Simulator"
-            xcodebuild build -quiet -scheme "$scheme" -destination 'generic/platform=iOS Simulator' \
-              -derivedDataPath "$RUNNER_TEMP/dd"
+            juicebox-ci run -- xcodebuild build -quiet -scheme "$scheme" -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath .build/ios-simulator
             echo "::endgroup::"
           done
+      - if: always()
+        run: juicebox-ci down || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: macos-log, path: macos.log, retention-days: 1 }
@@ -77,7 +84,7 @@ jobs:
           swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product proof-diff
           bin="$(swift build -c release --package-path "$RUNNER_TEMP/build_tools" --show-bin-path)"
           "$bin/tests-proof" --out proof --zip proof.zip --app shireworks_kit --version "$VERSION" \
-            "linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 26=logs/macos.log"
+            "linux=Linux (Swift 6.4.2)=logs/linux.log" "macos=macOS 27 (juicebox)=logs/macos.log"
           "$bin/proof-diff" make proof.zip --out proof-diff.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
