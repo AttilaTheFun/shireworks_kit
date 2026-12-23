@@ -1,9 +1,9 @@
 # Shireworks Kit's CI: Linux tests on every pull request and on main (the Mac's run when a release is proposed:
 # release.yml). One job (Logan, 2026-12-12: "fewer bigger jobs"), on Nimbus' self-hosted runners
-# (`[self-hosted, shireworks_kit-ci]`: single-use Linux containers of Swift 6.4.2's image that take no fork's pull
+# (`[self-hosted, ci]`: single-use Linux containers of juicebox's CI image, which has Swift 6.4.2; they take no fork's pull
 # request, get no secret and no token that writes, and reach only the hosts Nimbus lists for shireworks_kit) for main
 # and a pull request from a branch of this repository; for a fork's (GitHub gives it no secrets), the same job on
-# GitHub's runner, in the same image by digest (`docker run`). Each runner's steps go behind `runner.environment`.
+# GitHub's runner, in Swift 6.4.2's own image by digest (`docker run`). Each runner's steps go behind `runner.environment`.
 name: CI
 on:
   pull_request:
@@ -17,15 +17,15 @@ permissions:
 jobs:
   # The required check.
   linux:
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || fromJSON('["self-hosted", "shireworks_kit-ci"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || fromJSON('["self-hosted", "ci"]') }}
     env:
       SWIFT_IMAGE: swift:6.4.2-noble@sha256:23d9b28ad97fb1cf1999edc3a0cb265ee915ed42299a9344e7173d5a6d2b05f4
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      # On Nimbus: the runner is Swift's image itself.
+      # On Nimbus: the runner has Swift itself.
       - if: runner.environment == 'self-hosted'
         run: swift build --build-tests && swift test
-      # A fork's, on GitHub's runner: in the same image, by digest.
+      # A fork's, on GitHub's runner: in Swift's image, by digest.
       - if: runner.environment == 'github-hosted'
         run: docker run --rm -v "$PWD:/src" -w /src "$SWIFT_IMAGE" sh -c 'swift build --build-tests && swift test'
