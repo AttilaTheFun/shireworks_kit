@@ -4,13 +4,12 @@
 # proof (build_tools' tests-proof) and compared with the release before's
 # (proof-diff), then a draft release of the version, its notes the changes/
 # entries, which the owner releases in Reviews. The Linux tests and the proof
-# on Nimbus' self-hosted runners (`[self-hosted, shireworks_kit-ci]`, Logan,
-# 2026-12-12: every CI job on Nimbus), in Swift 6.4.2's image; the Mac's tests
-# and the iOS Simulator builds in juicebox, on Nimbus' `ci` runner (local/ci;
-# Logan, 2026-12-21: every job on the Nimbus ci image, juicebox first; the
-# installer's MacInstallTests pass there); the draft made on Nimbus too, with the job's token
-# (contents: write, for main's dispatch alone) and build_tools' `release`
-# (Swift's image has no gh or curl).
+# on Nimbus' self-hosted runners (`[self-hosted, ci]`: juicebox's CI image,
+# with Swift 6.4.2; Logan, 2026-12-12: every CI job on Nimbus, and 2026-12-21:
+# every job on the ci image); the Mac's tests and the iOS Simulator builds in
+# juicebox there (the installer's MacInstallTests pass in it); the draft made
+# on Nimbus too, with the job's token (contents: write, for main's dispatch
+# alone) and build_tools' `release`.
 name: Release
 on:
   workflow_dispatch:
@@ -27,7 +26,7 @@ env:
   RELEASE_TOOLS_VERSION: v0.10.0
 jobs:
   linux:
-    runs-on: [self-hosted, shireworks_kit-ci]
+    runs-on: [self-hosted, ci]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -68,7 +67,7 @@ jobs:
         with: { name: macos-log, path: macos.log, retention-days: 1 }
   proof:
     needs: [linux, macos]
-    runs-on: [self-hosted, shireworks_kit-ci]
+    runs-on: [self-hosted, ci]
     timeout-minutes: 30
     env:
       VERSION: ${{ inputs.version }}
@@ -97,7 +96,7 @@ jobs:
     needs: proof
     # A release is only ever of main.
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, shireworks_kit-ci]
+    runs-on: [self-hosted, ci]
     timeout-minutes: 30
     permissions:
       contents: write
