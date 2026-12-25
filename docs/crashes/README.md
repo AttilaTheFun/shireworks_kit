@@ -41,6 +41,11 @@ the API, and all of it is in one file
 (`Sources/ShireworksCrashes/Platform.swift`). It has no service and sends
 nothing anywhere; there is no account of any kind.
 
+Its notices, and those of the work in it, are in
+`Sources/ShireworksCrashesNotices`: a resource every iPhone, iPad and Mac app
+with ShireworksCrashes carries, with nothing to do for it. When KSCrash's
+version moves, read them again from its sources (a test asks for it).
+
 - Its monitors are the crash ones only: Mach exceptions, signals, C++
   exceptions and uncaught NSExceptions. No hang, watchdog, main-thread
   deadlock, zombie or memory-termination monitors, no hang or CPU reports.
