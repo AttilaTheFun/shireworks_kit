@@ -17,7 +17,8 @@ struct NoticesTests {
         #expect(notices.contains("KSCrash \(pin)\n"), "read the notices again from KSCrash \(pin)'s sources")
     }
 
-    @Test(arguments: ["Karl Stenerud", "YANDEX LLC", "Facebook, Inc.", "Apple Computer, Inc.", "2011 Apple Inc.", "LLVM Exceptions"])
+    @Test(arguments: ["Karl Stenerud", "YANDEX LLC", "Facebook, Inc.", "Apple Computer, Inc.", "2011 Apple Inc.", "LLVM Exceptions to the Apache 2.0 License",
+                      "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION"])
     func everyPartIsNamed(_ name: String) throws {
         #expect(try Self.text("Sources/ShireworksCrashesNotices/Resources/ShireworksCrashesThirdPartyNotices.txt").contains(name))
     }
