@@ -55,7 +55,11 @@ let package = Package(
         .target(name: "ShireworksCrashes", dependencies: [
             "GitHubAuth", "GitHubIssues",
             .product(name: "Recording", package: "KSCrash", condition: .when(platforms: [.iOS, .macOS])),
+            .target(name: "ShireworksCrashesNotices", condition: .when(platforms: [.iOS, .macOS])),
         ]),
+        // KSCrash's notices, in every app that has it: read again from its sources when its version moves
+        // (NoticesTests holds the two together).
+        .target(name: "ShireworksCrashesNotices", resources: [.copy("Resources/ShireworksCrashesThirdPartyNotices.txt")]),
         .testTarget(name: "ShireworksKitTests", dependencies: ["ShireworksKit"]),
         .testTarget(name: "GitHubAuthTests", dependencies: ["GitHubAuth"]),
         .testTarget(name: "GitHubIssuesTests", dependencies: ["GitHubIssues"]),
