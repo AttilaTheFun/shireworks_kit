@@ -35,7 +35,8 @@ and entitlements.
 ## The crash recorder: KSCrash, on the device alone
 
 The recorder is [KSCrash](https://github.com/kstenerud/KSCrash) (2.6.1,
-MIT, its `Recording` library built from source; what Sentry's own Apple SDK
+MIT, its `Recording` library built from its sources, copied in
+`Sources/KSCrash`, whose README says how; what Sentry's own Apple SDK
 records crashes with), an implementation detail: none of its types is in
 the API, and all of it is in one file
 (`Sources/ShireworksCrashes/Platform.swift`). It has no service and sends

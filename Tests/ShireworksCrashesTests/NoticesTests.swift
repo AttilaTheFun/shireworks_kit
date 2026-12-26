@@ -11,10 +11,14 @@ struct NoticesTests {
     }
 
     @Test func theNoticesAreOfThePinnedKSCrash() throws {
-        let package = try Self.text("Package.swift")
-        let pin = try #require(package.firstMatch(of: /KSCrash\.git", exact: "([0-9.]+)"/)?.1)
+        let pin = try #require(try Self.text("Sources/KSCrash/README.md").firstMatch(of: /# KSCrash ([0-9.]+)\n/)?.1)
         let notices = try Self.text("Sources/ShireworksCrashesNotices/Resources/ShireworksCrashesThirdPartyNotices.txt")
         #expect(notices.contains("KSCrash \(pin)\n"), "read the notices again from KSCrash \(pin)'s sources")
+    }
+
+    @Test func thePrivacyManifestIsKSCrashs() throws {
+        #expect(try Self.text("Sources/ShireworksCrashesNotices/Resources/PrivacyInfo.xcprivacy")
+            == Self.text("Sources/KSCrash/KSCrashRecording/Resources/PrivacyInfo.xcprivacy"))
     }
 
     @Test(arguments: ["Karl Stenerud", "YANDEX LLC", "Facebook, Inc.", "Apple Computer, Inc.", "2011 Apple Inc.", "LLVM Exceptions to the Apache 2.0 License",
