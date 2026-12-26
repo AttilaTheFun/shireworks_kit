@@ -263,11 +263,10 @@ uploaded to user-attachments against this repository (201) and got a
 - **Linux:** `swift test` runs on Linux, with GitHub's answers faked.
   Apple's frameworks sit behind one small platform protocol.
 - **CI:**
-  - on Nimbus' self-hosted runners (`ci`, juicebox's CI image); a fork's pull
-    request runs on GitHub's, which reach nothing of the owner's;
-  - Linux tests on every pull request;
-  - the Mac's tests and an iOS Simulator build only when a release is
-    proposed, in juicebox on the same runners;
+  - three jobs (`pr`, `main`, `release`) on Nimbus' self-hosted runners (`ci`,
+    the one CI image); a fork's pull request runs nothing;
+  - each runs the tests on Linux and, in juicebox, on macOS, and builds the
+    libraries for the iOS Simulator;
   - release secrets, if any, in an environment limited to `v*` tags.
 - **Proof:** every release carries one (format 2), with the tests' results
   and the composer on iOS (portrait and landscape) and macOS. The shots
