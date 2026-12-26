@@ -39,9 +39,8 @@ are tested on Linux.
     .product(name: "UpdateKitInstall", package: "update_kit")
 
 It depends on [swift_sql](https://github.com/AttilaTheFun/swift_sql)'s
-`SwiftSQL`. Tested on Linux; built for iOS and macOS on a Mac when a
-release is verified. CI runs on GitHub's hosted runners alone: the
-repository is public (.github/workflows/ci.yml). A builder can also build
+`SwiftSQL`. Tested on Linux and macOS and built for the iOS Simulator by every
+CI job, on Nimbus' self-hosted runners (.github/workflows/pr.yml). A builder can also build
 it for iOS and macOS on Linux, with Bazel and rules_applecross
 (MODULE.bazel, `tools/ci/container_build.sh`, in a Shireworks container).
 
