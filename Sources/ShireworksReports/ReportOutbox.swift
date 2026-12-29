@@ -72,8 +72,10 @@ public struct ReportOutbox: Sendable {
 
     /// The ids of those that wait, the oldest first.
     public func waiting() -> [String] {
-        func age(_ file: URL) -> Date { (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
-        return files().map { ($0, age($0)) }.sorted { ($0.1, $0.0.path) < ($1.1, $1.0.path) }.map { $0.0.deletingPathExtension().lastPathComponent }
+        func age(_ name: String) -> Date {
+            (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path))?[.modificationDate] as? Date ?? .distantPast
+        }
+        return files().map { ($0, age($0)) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map { String($0.0.dropLast(Self.ending.count)) }
     }
 
     /// One that waits, by its id in `waiting()`; nil where it can't be read. It stays until it is removed.
@@ -88,11 +90,13 @@ public struct ReportOutbox: Sendable {
     private func file(_ id: String) -> URL {
         // An id is a UUID; any other is kept from naming a file elsewhere.
         let name = String(id.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }.prefix(100))
-        return folder.appendingPathComponent(name).appendingPathExtension("json")
+        return folder.appendingPathComponent(name + Self.ending)
     }
 
-    private func files() -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.pathExtension == "json" }
+    private static let ending = ".json"
+
+    /// Their files' names. (By path: Isomer's Foundation has no other listing.)
+    private func files() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(Self.ending) }
     }
 }
