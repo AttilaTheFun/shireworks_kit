@@ -17,6 +17,7 @@
 import Foundation
 import GitHubAuth
 import GitHubIssues
+import ShireworksReports
 
 /// Crash reporting, filed as GitHub issues in the app's repository. Started
 /// once, at launch:
@@ -30,6 +31,9 @@ import GitHubIssues
 /// sign-in of its own: on a device with nobody signed in to that, nothing is
 /// filed and the crashes stay kept, until someone is or they're pruned; a
 /// sign-in GitHub refuses (a 401) leaves them kept too.
+///
+/// Where Shireworks on this device takes reports (`ReportOutbox`), they are left for it instead, with nobody's sign-in
+/// and nothing asked of GitHub.
 ///
 /// On Apple's systems (iOS and macOS) only; elsewhere `start` does nothing
 /// and says so (false).
@@ -46,7 +50,7 @@ public enum ShireworksCrashes {
 
     /// Starts catching crashes, and files those kept. By default: the main
     /// bundle's configuration (its `ShireworksRepository`), the app's own
-    /// store, and its shared sign-in. `store`, `shared` and `send` replace
+    /// store, its shared sign-in and its app group's outbox. `store`, `shared`, `outbox` and `send` replace
     /// those, for tests. Asked again, it does nothing. Whether it runs.
     @MainActor
     @discardableResult
@@ -54,24 +58,31 @@ public enum ShireworksCrashes {
         configuration: CrashesConfiguration = .main,
         store: CrashStore? = nil,
         shared: GitHubSharedSignIn? = .main,
+        outbox: ReportOutbox? = .main,
         send: @escaping GitHubTransport.Send = GitHubTransport.network
     ) -> Bool {
         guard !isStarted, Platform.isSupported else { return isStarted }
         // The app's own store, in the directory its configuration gives where it gives one.
         let store = store ?? .standard(in: configuration.storeDirectory)
 
-        if configuration.files, let repository = configuration.repository, let signIn = Platform.sharedSignIn(shared) {
-            credentials = signIn
-            let client = GitHubIssuesClient(token: { try await signIn.access() }, send: send)
-            filing = CrashFiling(
-                filer: CrashFiler(client: client, repository: repository, labels: configuration.labels,
-                                  redactions: configuration.redactions, publicDetails: configuration.publicDetails),
-                store: store,
-                signedIn: { @MainActor in
-                    signIn.reload()
-                    return signIn.state == .signedIn
-                },
-                refused: { @MainActor in signIn.refused() })
+        if configuration.files, let repository = configuration.repository {
+            let handover = outbox.map { CrashHandover(outbox: $0, repository: repository, redactions: configuration.redactions) }
+            if let signIn = Platform.sharedSignIn(shared) {
+                credentials = signIn
+                let client = GitHubIssuesClient(token: { try await signIn.access() }, send: send)
+                filing = CrashFiling(
+                    handover: handover,
+                    filer: CrashFiler(client: client, repository: repository, labels: configuration.labels,
+                                      redactions: configuration.redactions, publicDetails: configuration.publicDetails),
+                    store: store,
+                    signedIn: { @MainActor in
+                        signIn.reload()
+                        return signIn.state == .signedIn
+                    },
+                    refused: { @MainActor in signIn.refused() })
+            } else if let handover {
+                filing = CrashFiling(handover: handover, filer: nil, store: store, signedIn: { false }, refused: {})
+            }
         }
 
         let executable = Platform.executableName
@@ -89,18 +100,20 @@ public enum ShireworksCrashes {
 }
 
 /// The filing of the store's crashes, one pass at a time: a pass asked for
-/// while one runs runs after it. A pass files nothing while nobody is
-/// signed in.
+/// while one runs runs after it. A pass leaves them for Shireworks where
+/// it takes them; else it files nothing while nobody is signed in.
 final class CrashFiling: Sendable {
-    private let filer: CrashFiler
+    private let handover: CrashHandover?
+    private let filer: CrashFiler?
     private let store: CrashStore
     private let signedIn: @Sendable () async -> Bool
     private let refused: @Sendable () async -> Void
     /// Whether a pass runs, and whether another is asked for after it.
     private let state = Locked((running: false, again: false))
 
-    init(filer: CrashFiler, store: CrashStore, signedIn: @escaping @Sendable () async -> Bool,
+    init(handover: CrashHandover? = nil, filer: CrashFiler?, store: CrashStore, signedIn: @escaping @Sendable () async -> Bool,
          refused: @escaping @Sendable () async -> Void) {
+        self.handover = handover
         self.filer = filer
         self.store = store
         self.signedIn = signedIn
@@ -132,7 +145,8 @@ final class CrashFiling: Sendable {
     }
 
     private func pass() async {
-        guard !store.reports().isEmpty, await signedIn() else { return }
+        handover?.leave(store)
+        guard let filer, !store.reports().isEmpty, await signedIn() else { return }
         do {
             try await filer.fileStored(in: store)
         } catch let error as GitHubError where error.status == 401 {

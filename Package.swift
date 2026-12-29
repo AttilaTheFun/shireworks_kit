@@ -11,6 +11,8 @@
 //   service's rules.
 // - ShireworksCrashes: the app's crashes, filed as GitHub issues (KSCrash
 //   records them on Apple's systems, on the device alone).
+// - ShireworksReports: where Shake and Crashes leave their reports for
+//   Shireworks on the same device, when it takes them.
 // - GitHubAuth, GitHubIssues and IssueComposer: the shared sign-in, the
 //   issues client and the composer the capabilities file with.
 // - ShireworksKit: all of them, in one import.
@@ -29,6 +31,7 @@ let package = Package(
         .library(name: "ShireworksShake", targets: ["ShireworksShake"]),
         .library(name: "ShireworksUpdates", targets: ["ShireworksUpdates"]),
         .library(name: "ShireworksCrashes", targets: ["ShireworksCrashes"]),
+        .library(name: "ShireworksReports", targets: ["ShireworksReports"]),
         // An installer service's rules and its Mac (docs/updates/Installing.md): for the unsandboxed service inside
         // a sandboxed app, which links nothing else of the package.
         .library(name: "ShireworksUpdatesInstall", targets: ["ShireworksUpdatesInstall"]),
@@ -41,16 +44,17 @@ let package = Package(
         .package(url: "https://github.com/AttilaTheFun/swift_sql.git", from: "0.35.0"),
     ],
     targets: [
-        .target(name: "ShireworksKit", dependencies: ["ShireworksShake", "ShireworksUpdates", "ShireworksCrashes", "GitHubAuth", "GitHubIssues",
+        .target(name: "ShireworksKit", dependencies: ["ShireworksShake", "ShireworksUpdates", "ShireworksCrashes", "ShireworksReports", "GitHubAuth", "GitHubIssues",
                                                       "IssueComposer"]),
         .target(name: "GitHubAuth"),
         .target(name: "GitHubIssues", dependencies: ["GitHubAuth"]),
         .target(name: "IssueComposer"),
-        .target(name: "ShireworksShake", dependencies: ["GitHubAuth", "GitHubIssues", "IssueComposer"]),
+        .target(name: "ShireworksShake", dependencies: ["GitHubAuth", "GitHubIssues", "IssueComposer", "ShireworksReports"]),
+        .target(name: "ShireworksReports", dependencies: ["ShireworksUpdates"]),
         .target(name: "ShireworksUpdates", dependencies: [.product(name: "SwiftSQL", package: "swift_sql")]),
         .target(name: "ShireworksUpdatesInstall"),
         .target(name: "ShireworksCrashes", dependencies: [
-            "GitHubAuth", "GitHubIssues",
+            "GitHubAuth", "GitHubIssues", "ShireworksReports",
             .target(name: "KSCrashRecording", condition: .when(platforms: [.iOS, .macOS])),
             .target(name: "ShireworksCrashesNotices", condition: .when(platforms: [.iOS, .macOS])),
         ]),
@@ -73,10 +77,11 @@ let package = Package(
         .testTarget(name: "GitHubAuthTests", dependencies: ["GitHubAuth"]),
         .testTarget(name: "GitHubIssuesTests", dependencies: ["GitHubIssues"]),
         .testTarget(name: "IssueComposerTests", dependencies: ["IssueComposer"]),
-        .testTarget(name: "ShireworksShakeTests", dependencies: ["ShireworksShake", "GitHubAuth", "GitHubIssues", "IssueComposer"]),
+        .testTarget(name: "ShireworksShakeTests", dependencies: ["ShireworksShake", "ShireworksReports", "GitHubAuth", "GitHubIssues", "IssueComposer"]),
+        .testTarget(name: "ShireworksReportsTests", dependencies: ["ShireworksReports"]),
         .testTarget(name: "ShireworksUpdatesTests", dependencies: ["ShireworksUpdates", .product(name: "SwiftSQL", package: "swift_sql")]),
         .testTarget(name: "ShireworksUpdatesInstallTests", dependencies: ["ShireworksUpdatesInstall"]),
-        .testTarget(name: "ShireworksCrashesTests", dependencies: ["ShireworksCrashes", "GitHubAuth", "GitHubIssues"]),
+        .testTarget(name: "ShireworksCrashesTests", dependencies: ["ShireworksCrashes", "ShireworksReports", "GitHubAuth", "GitHubIssues"]),
     ],
     swiftLanguageModes: [.v6],
     // KSCrash's, the package's only C++.

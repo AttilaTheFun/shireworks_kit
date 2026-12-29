@@ -21,7 +21,7 @@ public actor AppGroupStore {
     /// and every app share this one file.
     public static let fileName = "ApplicationUpdates.sqlite"
 
-    public let fileURL: URL
+    public nonisolated let fileURL: URL
     private let now: @Sendable () -> Date
     /// The tables made in this process already.
     private var prepared = false

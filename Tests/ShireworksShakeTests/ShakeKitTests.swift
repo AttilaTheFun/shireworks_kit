@@ -3,6 +3,7 @@ import Foundation
 import GitHubAuth
 import GitHubIssues
 import IssueComposer
+import ShireworksReports
 import Testing
 
 @testable import ShireworksShake
@@ -201,6 +202,68 @@ struct ShakeReportTests {
         report.present()
         await report.gathered()
         #expect(report.composer.draft.attachments.count == 1)
+    }
+
+    @Test func whereShireworksTakesReportsNobodyNeedsToBeSignedIn() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shake-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outbox = ReportOutbox(folder: folder), github = FakeGitHub()
+        let report = ShakeReport(
+            repository: "owner/app", configuration: ShakeKitConfiguration(), shared: nil, outbox: outbox,
+            logSource: FixedLogs(lines: ["12:00:00.000 [ui] mail someone@example.com"]), draftStore: MemoryDraftStore(),
+            send: github.send, screenshot: { Data([0x89, 0x50, 0x4E, 0x47]) })
+        report.present()
+        #expect(!report.isPresented && report.showsSignInNotice)
+
+        try outbox.setTaking(true)
+        report.present()
+        #expect(report.isPresented)
+        await report.gathered()
+        report.composer.draft.title = "It hangs"
+        report.composer.draft.body += "\n\nOn launch."
+        await report.composer.submit()
+        #expect(report.composer.state == .submitted)
+        #expect(github.requests.isEmpty)
+        let left = try #require(outbox.waiting().first.flatMap(outbox.report))
+        #expect(left.repository == "owner/app" && left.title == "It hangs" && left.signature == nil)
+        #expect(left.text.hasPrefix("On launch.") && !left.text.contains("attachment:") && !left.text.contains("Logs"))
+        #expect(left.files.map(\.name) == ["screenshot-1.png", "app.log"])
+        #expect(left.files[0].data == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(String(decoding: left.files[1].data, as: UTF8.self) == "12:00:00.000 [ui] mail <redacted>")
+
+        // The next one has its own pictures alone, and the logs only where they are wanted.
+        report.isPresented = false
+        report.present()
+        await report.gathered()
+        report.includeLogs = false
+        report.composer.draft.title = "Again"
+        await report.composer.submit()
+        #expect(outbox.waiting().compactMap(outbox.report).first { $0.title == "Again" }?.files.map(\.name) == ["screenshot-1.png"])
+    }
+
+    @Test func aFullOutboxSaysSoAndTheReportIsKept() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shake-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outbox = ReportOutbox(folder: folder), github = FakeGitHub(), png = Data([0x89, 0x50, 0x4E, 0x47])
+        try outbox.setTaking(true)
+        for index in 0..<ReportOutbox.limit {
+            try outbox.add(HandedReport(id: "r-\(index)", repository: "owner/app", app: "App", version: "1", title: "", text: ""))
+        }
+        let report = ShakeReport(
+            repository: "owner/app", configuration: ShakeKitConfiguration(), shared: nil, outbox: outbox,
+            logSource: FixedLogs(lines: []), draftStore: MemoryDraftStore(), send: github.send, screenshot: { png })
+        report.present()
+        await report.gathered()
+        report.composer.draft.title = "It hangs"
+        await report.composer.submit()
+        #expect(report.composer.state == .failed("Too many reports wait for Shireworks on this device. Open Shireworks, then try again."))
+        #expect(report.composer.draft.title == "It hangs" && report.composer.draft.attachments.map(\.data) == [png])
+
+        outbox.remove("r-0")
+        await report.composer.submit()
+        #expect(report.composer.state == .submitted && github.requests.isEmpty)
+        let left = outbox.waiting().compactMap(outbox.report).first { $0.title == "It hangs" }
+        #expect(left?.files.map(\.data) == [png])
     }
 
     /// The sheet opens at once, while the logs are read: they come in after.
