@@ -10,6 +10,7 @@ update_kit and shake_kit, whose histories it carries.
 | `ShireworksShake` | Shake to report a bug, filed as a GitHub issue (docs/shake) |
 | `ShireworksUpdates` | Record the build the app is, and hear of its updates (docs/updates) |
 | `ShireworksCrashes` | The app's crashes, filed as GitHub issues, one a crash (docs/crashes) |
+| `ShireworksReports` | Shake's and Crashes' reports left for Shireworks on the same device, where it takes them (docs/reports) |
 | `ShireworksUpdatesInstall` | A sandboxed Mac app's installer service's rules (docs/updates/Installing.md) |
 | `GitHubAuth` | The sign-in an owner's apps share |
 | `GitHubIssues` | GitHub's issues, as a client |

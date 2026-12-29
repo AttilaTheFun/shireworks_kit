@@ -4,6 +4,7 @@ import GitHubAuth
 import GitHubIssues
 import IssueComposer
 import Observation
+import ShireworksReports
 
 /// A bug report from inside the app: asked for by a shake (or Help › Report
 /// a Bug… on a Mac), it opens the composer with a screenshot of the moment,
@@ -13,6 +14,9 @@ import Observation
 /// The composer opens at once: the screenshot's image is taken first, but
 /// its PNG is made, and the logs read (a second or more), after it shows,
 /// off the main actor. Filing waits for both (`gatherTimeout` at most).
+///
+/// Where Shireworks on this device takes reports (`ReportOutbox`), the report
+/// is left for it instead: nobody need be signed in, and GitHub isn't asked.
 ///
 /// ShakeKit has no sign-in of its own. It files with the sign-in the host's
 /// apps share (`GitHubSharedSignIn`, from its Info.plist): someone signed in
@@ -84,6 +88,13 @@ public final class ShakeReport {
     /// The last issue filed.
     public private(set) var filed: URL?
 
+    @ObservationIgnored private let outbox: ReportOutbox?
+    /// Whether the report showing is left for Shireworks, as it was when it opened.
+    @ObservationIgnored private var hands = false
+    /// The pictures of the report being submitted, for Shireworks.
+    @ObservationIgnored private var files: [HandedReport.File] = []
+    /// The logs as a file, for Shireworks.
+    @ObservationIgnored private var logFile: Data?
     @ObservationIgnored private let client: GitHubIssuesClient
     @ObservationIgnored private let logSource: LogSource
     /// Takes the screenshot, on the main actor, before the composer covers
@@ -109,6 +120,7 @@ public final class ShakeReport {
         configuration: ShakeKitConfiguration = .main,
         shared: GitHubSharedSignIn? = .main,
         credentials: GitHubCredentials? = nil,
+        outbox: ReportOutbox? = .main,
         logSource: LogSource = AppLogSource(),
         draftStore: DraftStore? = nil,
         send: @escaping GitHubTransport.Send = GitHubTransport.network,
@@ -124,7 +136,7 @@ public final class ShakeReport {
             capture = { Platform.keyWindowCapture() }
         }
         self.init(repository: repository, configuration: configuration, shared: shared, credentials: credentials,
-                  logSource: logSource, draftStore: draftStore, send: send, capture: capture)
+                  outbox: outbox, logSource: logSource, draftStore: draftStore, send: send, capture: capture)
     }
 
     /// As above, the screenshot taken by `capture` (on the main actor) and
@@ -134,6 +146,7 @@ public final class ShakeReport {
         configuration: ShakeKitConfiguration,
         shared: GitHubSharedSignIn?,
         credentials: GitHubCredentials?,
+        outbox: ReportOutbox? = nil,
         logSource: LogSource,
         draftStore: DraftStore?,
         send: @escaping GitHubTransport.Send,
@@ -151,6 +164,7 @@ public final class ShakeReport {
             self.credentials = nil
             reaches = { false }
         }
+        self.outbox = outbox
         self.logSource = logSource
         self.capture = capture
         environment = .current()
@@ -163,8 +177,9 @@ public final class ShakeReport {
         let name = repository.replacingOccurrences(of: "/", with: "_")
         composer = IssueComposerModel(
             store: draftStore ?? FileDraftStore(name: "shake-report-\(name)", in: configuration.draftsDirectory),
-            upload: { attachment in
-                try await client.uploadAttachment(
+            upload: { [weak self] attachment in
+                if let kept = await self?.keep(attachment) { return kept }
+                return try await client.uploadAttachment(
                     repository: repository, name: attachment.name,
                     contentType: attachment.contentType, data: attachment.data)
             },
@@ -174,9 +189,10 @@ public final class ShakeReport {
         composer.preparing = { [weak self] in await self?.gathered() }
     }
 
-    /// Whether a report can be filed now: someone is signed in to the shared
+    /// Whether a report can be filed now: Shireworks takes it, or someone is signed in to the shared
     /// sign-in on this device, with a token reaching the scope.
     public var canReport: Bool {
+        if outbox?.isTaking == true { return true }
         guard let credentials, credentials.state == .signedIn else { return false }
         return reaches()
     }
@@ -197,6 +213,8 @@ public final class ShakeReport {
             if trigger == .request { showsSignInNotice = true }
             return
         }
+        hands = outbox?.isTaking == true
+        logFile = nil
         // The moment before the composer covers it: the image now, its PNG later.
         let png = capture()
         environment = .current()
@@ -207,17 +225,19 @@ public final class ShakeReport {
         isReadingLogs = true
         let source = logSource, configuration = configuration
         let since = Date().addingTimeInterval(-configuration.logWindow)
-        gathering = Task { [weak self] in
+        gathering = Task { [weak self, hands] in
             async let read = Self.offMain {
-                ReportBody.logs(source.lines(since: since, subsystems: configuration.logSubsystems),
-                                limit: configuration.logLimit, redactions: configuration.redactions)
+                let lines = source.lines(since: since, subsystems: configuration.logSubsystems)
+                return (ReportBody.logs(lines, limit: configuration.logLimit, redactions: configuration.redactions),
+                        hands ? ReportBody.plainLogs(lines, redactions: configuration.redactions) : nil)
             }
             if let png, let data = await Self.offMain(png) {
                 self?.attachScreenshot(data)
             }
-            let logs = await read
+            let (logs, logFile) = await read
             guard let self, opened == report else { return }
             self.logs = logs
+            self.logFile = logFile
             logsOmission = logs == nil ? source.omission : nil
             isReadingLogs = false
         }
@@ -257,9 +277,35 @@ public final class ShakeReport {
         }
     }
 
+    /// Keeps a picture to go with the report to Shireworks: what stands for it in the text until then. Nil where the
+    /// report goes to GitHub, which it is uploaded to.
+    private func keep(_ attachment: IssueAttachment) -> URL? {
+        guard hands else { return nil }
+        files.append(.init(name: attachment.name, contentType: attachment.contentType, data: attachment.data))
+        return URL(string: attachment.placeholder)
+    }
+
+    /// Leaves the report for Shireworks: the logs and the pictures as files, not in its text.
+    private func hand(_ submission: IssueSubmission, to outbox: ReportOutbox) throws {
+        defer { files = [] }
+        var files = files
+        var omission: String?
+        if includeLogs {
+            if let logFile { files.append(.init(name: "app.log", contentType: "text/plain", data: logFile)) }
+            omission = isReadingLogs ? Self.logsTooSlow : logsOmission
+        }
+        // The pictures come with it, so the text needs no links to them.
+        let written = submission.body.replacingOccurrences(of: #"!\[[^\]]*\]\(attachment:[^)]*\)"#, with: "", options: .regularExpression)
+        try outbox.add(HandedReport(
+            repository: repository, app: environment.appName, version: environment.version, title: submission.title,
+            text: ReportBody.compose(written: written, environment: environment, logs: omission.map { "_\($0)_" }),
+            created: environment.date, files: files))
+    }
+
     /// Files the issue: what the person wrote, then the app and device, then
     /// the logs if kept (or why there are none).
     func file(_ submission: IssueSubmission) async throws {
+        if hands, let outbox { return try hand(submission, to: outbox) }
         // Still reading them: `gatherTimeout` passed first.
         let unread = isReadingLogs ? Self.logsTooSlow : logsOmission
         let body = ReportBody.compose(

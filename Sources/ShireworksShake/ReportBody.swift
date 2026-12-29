@@ -45,6 +45,12 @@ public enum ReportBody {
             """
     }
 
+    /// The logs as a file of their own: redacted, capped at `limit` characters; nil with none.
+    public static func plainLogs(_ lines: [String], limit: Int = 1_000_000, redactions: [String] = []) -> Data? {
+        guard !lines.isEmpty else { return nil }
+        return Data(newest(lines.map { redacted($0, extra: redactions) }, limit: limit).text.utf8)
+    }
+
     /// What the person wrote, then the app and device, then the logs.
     public static func compose(written: String, environment: ReportEnvironment, logs: String?) -> String {
         var parts = [written.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }

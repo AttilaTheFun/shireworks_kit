@@ -1,0 +1,1 @@
+- **Reports can go to Shireworks on the same device instead of GitHub** (docs/reports): where Shireworks says it takes them, shake reports and crashes are left in the app group's container for it, with the logs and pictures as files, and nobody need be signed in. Everywhere else they are filed on GitHub as before. New library `ShireworksReports`, part of `ShireworksKit`.

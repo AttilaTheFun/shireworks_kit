@@ -9,6 +9,7 @@ import Foundation
 @_exported import GitHubIssues
 @_exported import IssueComposer
 @_exported import ShireworksCrashes
+@_exported import ShireworksReports
 @_exported import ShireworksShake
 @_exported import ShireworksUpdates
 

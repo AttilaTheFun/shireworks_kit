@@ -98,8 +98,9 @@ public enum CrashIssue {
     /// The issue's body: under `limit`, the folded parts cut first (the
     /// largest first), then the crashing thread's outermost frames. Without
     /// `details`, no reason and no breadcrumbs.
+    /// `markers` false leaves out the comments GitHub's search finds it by.
     public static func body(for report: CrashReport, redactions: [String] = [], details: Bool = true,
-                            limit: Int = limit) -> String {
+                            markers: Bool = true, limit: Int = limit) -> String {
         let signature = report.signature(withReason: details)
         let head = summary(of: report, details: details)
         var crashing = frameLines(report.frames)
@@ -118,7 +119,7 @@ public enum CrashIssue {
         if details, let breadcrumbs = report.breadcrumbs, !breadcrumbs.isEmpty {
             folded.append(Folded(title: "Breadcrumbs (\(breadcrumbs.count))", lines: breadcrumbs))
         }
-        let markers = marker(signature) + "\n" + versionMarker(report.appVersion) + "\n"
+        let markers = markers ? marker(signature) + "\n" + versionMarker(report.appVersion) + "\n" : ""
         let note = "Frames the device had no symbol for name their image and its offset; the binary images give "
             + "each image's UUID, to symbolicate them against the build's dSYMs."
 
