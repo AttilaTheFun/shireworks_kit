@@ -296,7 +296,7 @@ uploaded to user-attachments against this repository (201) and got a
    The person's own access decides where they can file.
 
    The list of apps is kept with the owner, since some are private. The
-   public ones: Visor, Playground and Isomer's Storybook.
+   public ones: Visor, Shaker and Isomer's Storybook.
 5. **The issues browser** moves onto `GitHubAuth`, `GitHubIssues` and
    `IssueComposer` after 0.1.0 is tagged, in step with its owner, pinning
    it through rules_swift_package_manager.
