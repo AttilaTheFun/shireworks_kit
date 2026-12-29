@@ -241,6 +241,31 @@ struct ShakeReportTests {
         #expect(outbox.waiting().compactMap(outbox.report).first { $0.title == "Again" }?.files.map(\.name) == ["screenshot-1.png"])
     }
 
+    @Test func aFullOutboxSaysSoAndTheReportIsKept() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shake-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let outbox = ReportOutbox(folder: folder), github = FakeGitHub(), png = Data([0x89, 0x50, 0x4E, 0x47])
+        try outbox.setTaking(true)
+        for index in 0..<ReportOutbox.limit {
+            try outbox.add(HandedReport(id: "r-\(index)", repository: "owner/app", app: "App", version: "1", title: "", text: ""))
+        }
+        let report = ShakeReport(
+            repository: "owner/app", configuration: ShakeKitConfiguration(), shared: nil, outbox: outbox,
+            logSource: FixedLogs(lines: []), draftStore: MemoryDraftStore(), send: github.send, screenshot: { png })
+        report.present()
+        await report.gathered()
+        report.composer.draft.title = "It hangs"
+        await report.composer.submit()
+        #expect(report.composer.state == .failed("Too many reports wait for Shireworks on this device. Open Shireworks, then try again."))
+        #expect(report.composer.draft.title == "It hangs" && report.composer.draft.attachments.map(\.data) == [png])
+
+        outbox.remove("r-0")
+        await report.composer.submit()
+        #expect(report.composer.state == .submitted && github.requests.isEmpty)
+        let left = outbox.waiting().compactMap(outbox.report).first { $0.title == "It hangs" }
+        #expect(left?.files.map(\.data) == [png])
+    }
+
     /// The sheet opens at once, while the logs are read: they come in after.
     @Test func presentOpensBeforeSlowLogsAreRead() async {
         let logs = Gate(), png = Gate()

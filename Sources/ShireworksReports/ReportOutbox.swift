@@ -13,8 +13,10 @@ public struct ReportOutbox: Sendable {
     /// The most reports that wait. Past it an app keeps its report, or files it on GitHub.
     public static let limit = 100
 
-    public struct Full: Error, LocalizedError, Equatable {
-        public var errorDescription: String? { "Too many reports wait for Shireworks on this device. Open Shireworks, then try again." }
+    public struct Full: Error, LocalizedError, CustomStringConvertible, Equatable {
+        /// What the composer shows.
+        public var description: String { "Too many reports wait for Shireworks on this device. Open Shireworks, then try again." }
+        public var errorDescription: String? { description }
     }
 
     public let folder: URL
