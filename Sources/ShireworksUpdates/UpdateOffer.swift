@@ -75,10 +75,13 @@ public struct UpdateOffer: Sendable, Equatable {
     /// A rollback's: the app puts back the state its older build left before it says go ahead (its state's format
     /// differs between the two builds). Never for an update.
     public var restoreState: Bool
+    /// Only if the app is idle: it goes ahead now, or declines, saying what it is doing; it never waits for its work to
+    /// end. Offered only to an app that said it honors this (`AppUpdates.register(autoUpdate:honorsOnlyIfIdle:)`).
+    public var onlyIfIdle: Bool
 
     public init(bundleID: String, version: String, build: String?, state: State = .offered, note: String? = nil, bundle: URL? = nil,
                 bundleSHA256: String? = nil, bundleName: String? = nil, offeredBy: String, offeredAt: Date, updatedAt: Date? = nil,
-                byPerson: Bool = false, kind: Kind = .update, restoreState: Bool = false) {
+                byPerson: Bool = false, kind: Kind = .update, restoreState: Bool = false, onlyIfIdle: Bool = false) {
         self.bundleID = bundleID
         self.version = version
         self.build = build
@@ -93,6 +96,7 @@ public struct UpdateOffer: Sendable, Equatable {
         self.byPerson = byPerson
         self.kind = kind
         self.restoreState = kind == .rollback && restoreState
+        self.onlyIfIdle = onlyIfIdle
     }
 
     public var appVersion: AppVersion { AppVersion(version, build: build) }

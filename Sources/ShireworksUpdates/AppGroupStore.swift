@@ -328,13 +328,44 @@ public actor AppGroupStore {
         }
     }
 
+    /// Says whether this app, running `version`, honors an offer's `onlyIfIdle` (shireworks_kit 0.7.0 and later), at its
+    /// launch: a build that doesn't takes back what the same version said before.
+    public func recordHonorsOnlyIfIdle(_ honors: Bool, bundleID: String, version: AppVersion) throws {
+        let time = now().timeIntervalSince1970
+        let said = honors ? version.description : nil
+        try withConnection { connection in
+            try connection.run("""
+                INSERT INTO apps (bundle_id, honors_only_if_idle_version, updated_at) VALUES (?1, ?2, ?3)
+                ON CONFLICT (bundle_id) DO UPDATE SET honors_only_if_idle_version = ?2 WHERE honors_only_if_idle_version IS NOT ?2
+                """, bundleID, said, time)
+        }
+    }
+
+    /// Whether an app running `installed` said, running that very build, that it honors an offer's `onlyIfIdle`.
+    public func honorsOnlyIfIdle(bundleID: String, installed: AppVersion) throws -> Bool {
+        try withConnection { try Self.honorsOnlyIfIdle(bundleID, installed: installed, $0) }
+    }
+
+    private static func honorsOnlyIfIdle(_ bundleID: String, installed: AppVersion, _ connection: Connection) throws -> Bool {
+        try connection.query("SELECT honors_only_if_idle_version FROM apps WHERE bundle_id = ?1", bundleID) { $0.text(0) }
+            .first.flatMap { $0 } == installed.description
+    }
+
+    /// Whether an `onlyIfIdle` offer would take the place of one the app has yet to answer or put off: that one may have
+    /// the app finishing its work already, and declining the new one would lose it.
+    private static func wouldLoseAWaitingOffer(_ existing: UpdateOffer) -> Bool {
+        !existing.onlyIfIdle && [.offered, .deferred].contains(existing.state)
+    }
+
     /// Offers an app an older build to roll back to (a person's asking, in Shireworks), replacing its offer unless one is
     /// under way (gone ahead, handed over, installing): the offer made, or nil. Refused (`RollbackRefused`) unless the
     /// build installed is one that said it answers rollbacks (`answersRollbacks`), and the build offered is older than
     /// it: an app that doesn't answer them takes an older build for no offer, and would never drain (Manager's review
     /// of #16: the store refuses, not each caller).
+    ///
+    /// `onlyIfIdle`: as for `makeOffer`, refused with `OnlyIfIdleRefused`.
     public func offerRollback(bundleID: String, version: String, build: String?, offeredBy: String,
-                              restoreState: Bool) throws -> UpdateOffer? {
+                              restoreState: Bool, onlyIfIdle: Bool = false) throws -> UpdateOffer? {
         let time = now()
         let offered = AppVersion(version, build: build)
         return try withConnection { connection in
@@ -349,15 +380,21 @@ public actor AppGroupStore {
                 guard offered < installed else {
                     throw RollbackRefused(bundleID: bundleID, reason: .notOlder(offered: offered, installed: installed))
                 }
-                if let existing = try Self.offer(bundleID, connection),
-                   ![.offered, .deferred, .declined, .installed, .failed].contains(existing.state) { return nil }
+                if onlyIfIdle, try !Self.honorsOnlyIfIdle(bundleID, installed: installed, connection) {
+                    throw OnlyIfIdleRefused(bundleID: bundleID, installed: installed)
+                }
+                if let existing = try Self.offer(bundleID, connection) {
+                    guard [.offered, .deferred, .declined, .installed, .failed].contains(existing.state) else { return nil }
+                    if onlyIfIdle, Self.wouldLoseAWaitingOffer(existing) { return nil }
+                }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
-                                        byPerson: true, kind: .rollback, restoreState: restoreState)
+                                        byPerson: true, kind: .rollback, restoreState: restoreState, onlyIfIdle: onlyIfIdle)
                 try connection.run("""
                     INSERT OR REPLACE INTO offers (bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at,
-                        requested_by_person, kind, restore_state)
-                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, 1, 'rollback', ?7)
-                    """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, restoreState ? 1 : 0)
+                        requested_by_person, kind, restore_state, only_if_idle)
+                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, 1, 'rollback', ?7, ?8)
+                    """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, restoreState ? 1 : 0,
+                    onlyIfIdle ? 1 : 0)
                 return offer
             }
         }
@@ -381,32 +418,49 @@ public actor AppGroupStore {
     /// offer of the build already offered replaces that offer when it is
     /// waiting, deferred, declined or failed, so the app asks again at once;
     /// never one under way or installed.
+    ///
+    /// `onlyIfIdle`: the app goes ahead now or declines, never waiting for its work to end. Refused (`OnlyIfIdleRefused`)
+    /// unless the build installed said it honors that (`honorsOnlyIfIdle`): any other would wait, unsaid. It never
+    /// replaces an ordinary offer the app has yet to answer or put off (nil), and once declined it stands in the way of
+    /// no ordinary offer of the same build.
     public func makeOffer(bundleID: String, version: String, build: String?, offeredBy: String,
-                          byPerson: Bool = false) throws -> UpdateOffer? {
+                          byPerson: Bool = false, onlyIfIdle: Bool = false) throws -> UpdateOffer? {
         let time = now()
         let offered = AppVersion(version, build: build)
         return try withConnection { connection in
             try connection.transaction(.immediate) { connection in
+                if onlyIfIdle {
+                    let installed = try connection.query("SELECT installed_version, installed_build FROM apps WHERE bundle_id = ?1", bundleID) { row in
+                        row.text(0).map { AppVersion($0, build: row.text(1)) }
+                    }.first.flatMap { $0 }
+                    guard let installed, try Self.honorsOnlyIfIdle(bundleID, installed: installed, connection) else {
+                        throw OnlyIfIdleRefused(bundleID: bundleID, installed: installed)
+                    }
+                }
                 if let existing = try Self.offer(bundleID, connection) {
+                    if onlyIfIdle, Self.wouldLoseAWaitingOffer(existing) { return nil }
                     // A settled offer of an older build is replaced; any other
                     // of an older build too, once that build is overtaken (a
                     // deferred one is offered again as the newer build).
                     // One of this build or newer stands, but for a person's
-                    // asking again for this build.
+                    // asking again for this build, and for one declined only
+                    // because the app was busy.
                     if existing.appVersion < offered {
                         guard [.offered, .deferred, .declined, .installed, .failed].contains(existing.state) else { return nil }
                     } else {
-                        guard byPerson, existing.appVersion == offered,
+                        let wasBusy = existing.onlyIfIdle && existing.state == .declined && !onlyIfIdle
+                        guard byPerson || wasBusy, existing.appVersion == offered,
                               [.offered, .deferred, .declined, .failed].contains(existing.state) else { return nil }
                     }
                 }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
-                                        byPerson: byPerson)
+                                        byPerson: byPerson, onlyIfIdle: onlyIfIdle)
                 try connection.run("""
                     INSERT OR REPLACE INTO offers (bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at,
-                        requested_by_person)
-                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, ?7)
-                    """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, byPerson ? 1 : 0)
+                        requested_by_person, only_if_idle)
+                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, ?7, ?8)
+                    """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, byPerson ? 1 : 0,
+                    onlyIfIdle ? 1 : 0)
                 return offer
             }
         }
@@ -427,16 +481,17 @@ public actor AppGroupStore {
     /// Moves an offer on, if it is still of this build and in one of the
     /// states given (another process may have moved it first): whether it
     /// did. `note`, `bundle` and the zip's SHA-256 and name are written as
-    /// given (nil clears them).
+    /// given (nil clears them). With `offeredAt`, only the offer made then:
+    /// not one of the same build that replaced it.
     @discardableResult
     public func moveOffer(bundleID: String, version: String, build: String?, from states: Set<UpdateOffer.State>,
                           to state: UpdateOffer.State, note: String? = nil, bundle: URL? = nil, bundleSHA256: String? = nil,
-                          bundleName: String? = nil) throws -> Bool {
+                          bundleName: String? = nil, offeredAt: Date? = nil) throws -> Bool {
         let time = now().timeIntervalSince1970
         return try withConnection { connection in
             try connection.transaction(.immediate) { connection in
                 guard let existing = try Self.offer(bundleID, connection), existing.version == version, existing.build == build,
-                      states.contains(existing.state) else { return false }
+                      states.contains(existing.state), offeredAt == nil || existing.offeredAt == offeredAt else { return false }
                 try connection.run("""
                     UPDATE offers SET state = ?2, note = ?3, bundle_path = ?4, updated_at = ?5, bundle_sha256 = ?6, bundle_name = ?7
                     WHERE bundle_id = ?1
@@ -480,7 +535,7 @@ public actor AppGroupStore {
     }
 
     private static let offerColumns =
-        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person, kind, restore_state"
+        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person, kind, restore_state, only_if_idle"
 
     private static func offer(_ bundleID: String, _ connection: Connection) throws -> UpdateOffer? {
         try connection.query("SELECT \(offerColumns) FROM offers WHERE bundle_id = ?1", bundleID, row: offer).first
@@ -493,7 +548,7 @@ public actor AppGroupStore {
                     offeredBy: row.text(6) ?? "",
                     offeredAt: Date(timeIntervalSince1970: row.double(7)), updatedAt: Date(timeIntervalSince1970: row.double(8)),
                     byPerson: row.int(11) == 1, kind: UpdateOffer.Kind(rawValue: row.text(12) ?? "") ?? .update,
-                    restoreState: row.int(13) == 1)
+                    restoreState: row.int(13) == 1, onlyIfIdle: row.int(14) == 1)
     }
 
     private static func requests(_ connection: Connection) throws -> [InstallRequest] {
@@ -525,5 +580,18 @@ public struct RollbackRefused: Error, LocalizedError, Equatable, Sendable {
         case .notOlder(let offered, let installed):
             "\(offered) isn't older than \(bundleID) \(installed), so it's no rollback."
         }
+    }
+}
+
+/// Why `AppGroupStore.makeOffer` or `offerRollback` made no `onlyIfIdle` offer: the build installed never said it honors
+/// that (or none is recorded as installed), so it could wait for its work to end instead of declining.
+public struct OnlyIfIdleRefused: Error, LocalizedError, Equatable, Sendable {
+    public let bundleID: String
+    /// The build installed; nil when none is recorded.
+    public let installed: AppVersion?
+
+    public var errorDescription: String? {
+        guard let installed else { return "\(bundleID) isn't installed here, so it can't be asked to update only if it's idle." }
+        return "\(bundleID) \(installed) can't be asked to update only if it's idle: it hasn't said it honors that."
     }
 }

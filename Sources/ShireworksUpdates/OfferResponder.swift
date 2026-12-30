@@ -17,6 +17,8 @@ public final class OfferResponder {
     /// The handler of offers as it is when one comes: none, the update sheet.
     let handler: @MainActor () -> AutoUpdateHandler?
     let installHook: AutoUpdateInstaller?
+    /// Whether that handler honors an offer's `onlyIfIdle`.
+    let honorsOnlyIfIdle: @MainActor () -> Bool
     /// When it is, for asking again after Later.
     let now: @Sendable () -> Date
     /// How long after Later the update sheet asks again.
@@ -45,6 +47,7 @@ public final class OfferResponder {
     /// (`autoUpdate`): one registered after start is asked all the same.
     public init(store: AppGroupStore, app: InstalledApp, installer: UpdateInstaller, system: any UpdateSystem,
                 autoUpdate: @escaping @MainActor () -> AutoUpdateHandler?, installHook: AutoUpdateInstaller?, installsFromZip: Bool,
+                honorsOnlyIfIdle: @escaping @MainActor () -> Bool = { false },
                 now: @escaping @Sendable () -> Date = { Date() }, askAgainAfter: TimeInterval = 3_600) {
         self.store = store
         self.app = app
@@ -53,6 +56,7 @@ public final class OfferResponder {
         self.handler = autoUpdate
         self.installHook = installHook
         self.installsFromZip = installsFromZip
+        self.honorsOnlyIfIdle = honorsOnlyIfIdle
         self.now = now
         self.askAgainAfter = askAgainAfter
     }
@@ -93,6 +97,8 @@ public final class OfferResponder {
         try await store.recordAnswersOffers(bundleID: app.bundleID, installsFromZip: installsFromZip)
         // Rollback offers too (0.5.0), said with this build's version: a build rolled back to says for itself.
         try await store.recordAnswersRollbacks(bundleID: app.bundleID, version: app.appVersion)
+        // And whether its handler honors onlyIfIdle (0.7.0): the update sheet doesn't, a person answers it when they like.
+        try await store.recordHonorsOnlyIfIdle(handler() != nil && honorsOnlyIfIdle(), bundleID: app.bundleID, version: app.appVersion)
         if let offer = try await store.offer(bundleID: app.bundleID) {
             try await settle(offer)
         }
@@ -104,7 +110,12 @@ public final class OfferResponder {
     /// hook with one handed over. At launch, on each signal, every few
     /// minutes and at each activation (`UpdateSession.answerOffers`).
     public func look() async throws {
-        guard let offer = try await store.offer(bundleID: app.bundleID), !busy.contains(Self.key(offer)) else { return }
+        while try await lookOnce() {}
+    }
+
+    /// One look; whether another offer took the place of the one it answered, to look at now.
+    private func lookOnce() async throws -> Bool {
+        guard let offer = try await store.offer(bundleID: app.bundleID), !busy.contains(Self.key(offer)) else { return false }
         busy.insert(Self.key(offer))
         defer { busy.remove(Self.key(offer)) }
         switch offer.state {
@@ -114,31 +125,36 @@ public final class OfferResponder {
                 try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: [offer.state],
                                           to: .installed)
                 await system.databaseChanged()
-                return
+                return false
             }
             let handler = handler()
             let decision: UpdateDecision
             switch Self.action(for: offer, hasHandler: handler != nil, now: now(), askAgainAfter: askAgainAfter) {
             case .none:
-                return
+                return false
             case .askHandler:
-                guard let handler else { return }
-                decision = await handler(offer)
+                guard let handler else { return false }
+                let answer = await handler(offer)
+                // Never put off: that would be the waiting onlyIfIdle rules out.
+                decision = offer.onlyIfIdle && answer == .deferUntilReady ? .decline(reason: "\(app.bundleID) isn't idle") : answer
             case .showSheet:
                 // Not shown now (the app isn't in front): the next look asks.
-                guard let answer = await system.showUpdateSheet(offer) else { return }
+                guard let answer = await system.showUpdateSheet(offer) else { return false }
                 decision = answer == .updateNow ? .goAhead : .deferUntilReady
             }
             guard try await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: [offer.state],
-                                            to: decision.state, note: decision.note) else { return }
+                                            to: decision.state, note: decision.note,
+                                            // "Busy" answers this offer only, not a person's of the same build made meanwhile.
+                                            offeredAt: offer.onlyIfIdle ? offer.offeredAt : nil) else { return offer.onlyIfIdle }
             await system.databaseChanged()
             if decision == .goAhead { try await goAhead(offer) }
         case .handedOver:
-            guard let installHook, hooked.insert(Self.hookKey(offer)).inserted else { return }
+            guard let installHook, hooked.insert(Self.hookKey(offer)).inserted else { return false }
             await installHook(offer)
         default:
-            return
+            return false
         }
+        return false
     }
 
     /// After deferring: the app is ready, so it goes ahead now. A go-ahead
