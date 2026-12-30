@@ -208,6 +208,28 @@ offer, on the main actor; without one, the update sheet's (below):
   waits. Applications deletes the bundle once the
   offer is installed or failed.
 
+**Only if idle** (0.7.0, migration 7, `offers.only_if_idle`): an offer may
+ask an app to go ahead only if it is idle (`makeOffer(…, onlyIfIdle: true)`,
+`offerRollback` too), for an update that must not wait for the app's work
+or cut it short. It is off by default, and only for an app that said its
+handler honors it:
+
+    AppUpdates.register(autoUpdate: { offer in   // before start
+        if offer.onlyIfIdle {
+            // In one step: look, and if idle take on nothing new.
+            return holdNewWorkIfIdle() ? .goAhead : .decline(reason: "2 jobs are running")
+        }
+        …                                        // as ever
+    }, honorsOnlyIfIdle: true)
+
+The launch records that with the build's version
+(`apps.honors_only_if_idle_version`), as for rollbacks; for any other build
+installed the store refuses the offer (`OnlyIfIdleRefused`), since an app
+that doesn't know the field would wait for its work and say nothing. A
+deferral of such an offer counts as declined. It never replaces an ordinary
+offer the app has yet to answer or put off (`makeOffer` answers nil), and
+one declined doesn't skip the build: an ordinary offer of it is still made.
+
 **The update sheet**, the answer of an app with no handler (the owner,
 2026-11-24, in place of going ahead at once): an alert saying "<App>
 <version> is ready. Updating quits <App>; Shireworks installs it and opens

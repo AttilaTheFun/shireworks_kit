@@ -81,6 +81,12 @@ enum StoreSchema {
         ALTER TABLE offers ADD COLUMN restore_state INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE apps ADD COLUMN answers_rollbacks_version TEXT;
         """,
+        // 7: offers to go ahead only if the app is idle (shireworks_kit 0.7.0; an offer from before isn't one), and the
+        // version of an app that said it honors them, as for rollbacks: an app that doesn't would wait, unsaid.
+        """
+        ALTER TABLE offers ADD COLUMN only_if_idle INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE apps ADD COLUMN honors_only_if_idle_version TEXT;
+        """,
     ]
 
     /// Write-ahead logging, so one app reads while another writes (the mode

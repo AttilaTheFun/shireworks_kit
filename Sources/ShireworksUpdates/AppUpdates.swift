@@ -22,6 +22,7 @@ public final class AppUpdates {
 
     private static var handler: UpdateHandler?
     private static var autoUpdateHandler: AutoUpdateHandler?
+    private static var honorsOnlyIfIdle = false
     private static var autoUpdateInstaller: AutoUpdateInstaller?
     /// What start set going (UpdateSession: portable, tested on Linux).
     private static var session: UpdateSession?
@@ -65,8 +66,15 @@ public final class AppUpdates {
     /// ready", Update Now (go ahead) or Later (asked again in an hour), as a
     /// sheet on the app's front window, or an alert of its own, while the app
     /// is in front. Register before `start`.
-    public static func register(autoUpdate: @escaping AutoUpdateHandler) {
+    ///
+    /// `honorsOnlyIfIdle`: say true only when the handler reads
+    /// `UpdateOffer.onlyIfIdle` and, for such an offer, answers at once: go
+    /// ahead when the app is idle (nothing new taken on from that moment),
+    /// else decline, saying what it is doing. Never a deferral, which counts
+    /// as declined.
+    public static func register(autoUpdate: @escaping AutoUpdateHandler, honorsOnlyIfIdle: Bool = false) {
         autoUpdateHandler = autoUpdate
+        self.honorsOnlyIfIdle = honorsOnlyIfIdle
     }
 
     /// An app that answers `.installMyself`: called with the offer once its
@@ -132,7 +140,8 @@ public final class AppUpdates {
         let session = UpdateSession(store: store, app: app, signal: signal,
                                     system: AppleUpdateSystem(signal: signal, applicationsBundleIDs: macApplicationsBundleIDs),
                                     handler: { AppUpdates.handler }, autoUpdate: { AppUpdates.autoUpdateHandler },
-                                    installHook: { AppUpdates.autoUpdateInstaller })
+                                    installHook: { AppUpdates.autoUpdateInstaller },
+                                    honorsOnlyIfIdle: { AppUpdates.honorsOnlyIfIdle })
         Self.session = session
         Task { await check() }
         if let repository = UpdateKitInfo.mainReleasesRepository, let token {

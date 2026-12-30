@@ -18,6 +18,7 @@ public final class UpdateSession {
     private let handler: @MainActor () -> UpdateHandler?
     private let autoUpdate: @MainActor () -> AutoUpdateHandler?
     private let installHook: @MainActor () -> AutoUpdateInstaller?
+    private let honorsOnlyIfIdle: @MainActor () -> Bool
     private let now: @Sendable () -> Date
     /// How often the offers are looked at besides the signal and the app's
     /// activations, in case a signal was missed.
@@ -30,6 +31,7 @@ public final class UpdateSession {
                 handler: @escaping @MainActor () -> UpdateHandler? = { nil },
                 autoUpdate: @escaping @MainActor () -> AutoUpdateHandler? = { nil },
                 installHook: @escaping @MainActor () -> AutoUpdateInstaller? = { nil },
+                honorsOnlyIfIdle: @escaping @MainActor () -> Bool = { false },
                 now: @escaping @Sendable () -> Date = { Date() }, offersInterval: Duration = .seconds(300)) {
         self.store = store
         self.app = app
@@ -39,6 +41,7 @@ public final class UpdateSession {
         self.handler = handler
         self.autoUpdate = autoUpdate
         self.installHook = installHook
+        self.honorsOnlyIfIdle = honorsOnlyIfIdle
         self.now = now
         self.offersInterval = offersInterval
         checker = UpdateChecker(store: store, app: app)
@@ -99,7 +102,8 @@ public final class UpdateSession {
         let responder = OfferResponder(store: store, app: app, installer: goAhead, system: system,
                                        autoUpdate: { [weak self] in self?.autoUpdate() },
                                        installHook: { [weak self] offer in await self?.installHook()?(offer) },
-                                       installsFromZip: UpdateKitInfo.mainInstallsFromZip, now: now)
+                                       installsFromZip: UpdateKitInfo.mainInstallsFromZip,
+                                       honorsOnlyIfIdle: { [weak self] in self?.honorsOnlyIfIdle() ?? false }, now: now)
         self.responder = responder
         do { try await responder.launched() } catch { failed("The offer was not looked at: \(error)") }
         let signal = self.signal, activations = system.activations(), interval = offersInterval
