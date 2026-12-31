@@ -31,10 +31,10 @@ final class AutoUpdateTests: XCTestCase {
 
     // MARK: The database
 
-    func testTheDatabaseMovesToItsSeventhMigration() async throws {
+    func testTheDatabaseMovesToItsEighthMigration() async throws {
         _ = try await store().records()
         let database = try Database(path: temporary.file.path)
-        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [7])
+        XCTAssertEqual(try database.query("PRAGMA user_version") { $0.int(0) }, [8])
     }
 
     func testAnAppSaysItTakesItsBuildAsItsZip() async throws {
@@ -83,6 +83,7 @@ final class AutoUpdateTests: XCTestCase {
         let fromZip = try await store.installsFromZip(bundleID: visor)
         XCTAssertFalse(fromZip)
         XCTAssertEqual(offer?.byPerson, false, "an offer from before migration 5 was no person's")
+        XCTAssertNil(offer?.replaceWithin, "an offer from before migration 8 doesn't say")
         XCTAssertEqual(try Database(path: temporary.file.path).query("PRAGMA user_version") { $0.int(0) }, [StoreSchema.migrations.count])
     }
 
@@ -686,5 +687,121 @@ final class AutoUpdateTests: XCTestCase {
         let offer = try await store.offer(bundleID: visor)
         XCTAssertEqual(offer?.state, .deferred)
         XCTAssertNil(offer?.note)
+    }
+
+    // MARK: How long an install may still replace the app (0.8.0)
+
+    func testAnOfferSaysHowLongItsInstallMayStillReplaceTheApp() async throws {
+        let store = store()
+        try await installedHonoring(store, running: "0.39.2")
+        for (given, read) in [(240, 240), (60, 60), (59, nil), (0, nil), (-5, nil), (nil, nil)] as [(Int?, Int?)] {
+            let made = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                 byPerson: true, replaceWithin: given)
+            XCTAssertEqual(made?.replaceWithin, read)
+            let offer = try await store.offer(bundleID: visor)
+            XCTAssertEqual(offer, made, "as it was made")
+            let rollback = try await store.offerRollback(bundleID: visor, version: "0.39.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                         restoreState: false, replaceWithin: given)
+            XCTAssertEqual(rollback?.replaceWithin, read)
+            let offered = try await store.offer(bundleID: visor)
+            XCTAssertEqual(offered, rollback)
+            try await store.removeOffer(bundleID: visor)
+        }
+    }
+
+    /// The handler reads it when it answers, and it stays with the offer as that moves.
+    func testTheHandlerReadsHowLong() async throws {
+        let store = store(), system = FakeSystem()
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks", replaceWithin: 240)
+        var seen: [Int?] = []
+        try await responder(store, system: system, handler: { offer in
+            seen.append(offer.replaceWithin)
+            return .goAhead
+        }).look()
+        XCTAssertEqual(seen, [240])
+        let offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .goAhead)
+        XCTAssertEqual(offer?.replaceWithin, 240)
+    }
+
+    // MARK: A go-ahead taken back (0.8.0)
+
+    /// Applications can't be opened: the app stays, and the handler is asked again an hour later, not before.
+    func testAGoAheadIsTakenBackWhenApplicationsCantBeOpened() async throws {
+        let store = store(), system = FakeSystem()
+        await system.setHasApplications(false)
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks")
+        var asked = 0
+        let handler: AutoUpdateHandler = { _ in asked += 1; return .goAhead }
+        let soon = responder(store, system: system, handler: handler)
+        do {
+            try await soon.look()
+            XCTFail("the app learns that it wasn't asked for")
+        } catch { XCTAssertEqual(error as? UpdateInstallError, .applicationsNotInstalled) }
+        var offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .deferred)
+        XCTAssertNotNil(offer?.note)
+        let requests = try await store.installRequests()
+        XCTAssertEqual(requests, [], "no request is left behind")
+        var events = await system.events
+        XCTAssertFalse(events.contains("terminate"))
+        XCTAssertEqual(events.last, "changed", "Applications is told")
+        try await soon.look()
+        XCTAssertEqual(asked, 1, "not at once: the app hears its own signal")
+
+        await system.setHasApplications(true)
+        try await responder(store, system: system, handler: handler, now: { Date(timeIntervalSince1970: 4_600) }).look()
+        XCTAssertEqual(asked, 2)
+        offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .goAhead)
+        XCTAssertNil(offer?.note)
+        events = await system.events
+        XCTAssertEqual(events.last, "terminate")
+    }
+
+    /// The app needn't wait the hour: its readiness goes ahead, and one that can't is taken back too.
+    func testReadinessGoesAheadAfterOneTakenBack() async throws {
+        let store = store(), system = FakeSystem()
+        await system.setHasApplications(false)
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks")
+        let responder = responder(store, system: system, handler: { _ in .deferUntilReady })
+        try await responder.look()
+        var threw = false
+        do { try await responder.readyToUpdate() } catch { threw = true }
+        XCTAssertTrue(threw)
+        var offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .deferred)
+        await system.setHasApplications(true)
+        let why = try await responder.readyToUpdate()
+        XCTAssertNil(why)
+        offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .goAhead)
+    }
+
+    /// One to go ahead only if idle never waits: it ends, saying why.
+    func testOnlyIfIdleFailsWhenApplicationsCantBeOpened() async throws {
+        let store = store(), system = FakeSystem()
+        await system.setHasApplications(false)
+        try await installedHonoring(store, running: "0.39.2")
+        _ = try await offerIfIdle(store, "0.40.1")
+        try? await responder(store, system: system, handler: { _ in .goAhead }, honorsOnlyIfIdle: true).look()
+        let offer = try await store.offer(bundleID: visor)
+        XCTAssertEqual(offer?.state, .failed)
+        XCTAssertNotNil(offer?.note)
+    }
+
+    /// The sheet asks again an hour later too.
+    func testTheSheetAsksAgainAfterAGoAheadTakenBack() async throws {
+        let store = store(), system = FakeSystem()
+        await system.setHasApplications(false)
+        _ = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks")
+        try? await responder(store, system: system).look()
+        try await responder(store, system: system).look()
+        var sheets = await system.events.filter { $0.hasPrefix("sheet") }
+        XCTAssertEqual(sheets.count, 1)
+        await system.setHasApplications(true)
+        try await responder(store, system: system, now: { Date(timeIntervalSince1970: 4_600) }).look()
+        sheets = await system.events.filter { $0.hasPrefix("sheet") }
+        XCTAssertEqual(sheets.count, 2)
     }
 }
