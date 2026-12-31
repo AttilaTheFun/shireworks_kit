@@ -76,14 +76,16 @@ public final class OfferResponder {
     /// else the update sheet's; a deferred one, with no handler (the sheet's
     /// Later), the sheet again once `askAgainAfter` has passed since (either
     /// way, for a clock that moved). A handler's deferral waits for
-    /// `readyToUpdate()`. A newer build, or a person's asking again, is a new
+    /// `readyToUpdate()`; a go-ahead taken back, as Applications couldn't be
+    /// opened, is asked for again after `askAgainAfter`, by either. A newer build, or a person's asking again, is a new
     /// offer, so it asks at once.
     static func action(for offer: UpdateOffer, hasHandler: Bool, now: Date, askAgainAfter: TimeInterval) -> Action {
         switch offer.state {
         case .offered:
             return hasHandler ? .askHandler : .showSheet
-        case .deferred where !hasHandler:
-            return abs(now.timeIntervalSince(offer.updatedAt)) >= askAgainAfter ? .showSheet : .none
+        // The sheet's Later, or a go-ahead taken back (its note says why).
+        case .deferred where !hasHandler || offer.note != nil:
+            return abs(now.timeIntervalSince(offer.updatedAt)) >= askAgainAfter ? (hasHandler ? .askHandler : .showSheet) : .none
         default:
             return .none
         }
@@ -246,9 +248,23 @@ public final class OfferResponder {
 
     /// Go ahead: Applications asked to install the build, and the app quits
     /// at once (`UpdateInstaller`, as the banner's Install).
+    ///
+    /// When that can't be done (Applications can't be opened), the app stays up and its go-ahead is taken back, so the
+    /// offer doesn't stand as under way with nobody installing it: deferred, saying why, to be asked for again in an hour
+    /// or at `readyToUpdate()`; one to go ahead only if idle, which never waits, failed.
     private func goAhead(_ offer: UpdateOffer) async throws {
-        _ = try await installer.install(AvailableUpdate(bundleID: offer.bundleID, version: offer.version, build: offer.build,
-                                                        installURL: nil, installedVersion: app.version, installedBuild: app.build))
+        do {
+            _ = try await installer.install(AvailableUpdate(bundleID: offer.bundleID, version: offer.version, build: offer.build,
+                                                            installURL: nil, installedVersion: app.version, installedBuild: app.build))
+        } catch {
+            let why = (error as? any LocalizedError)?.errorDescription ?? String(describing: error)
+            let takenBack = try? await store.moveOffer(bundleID: offer.bundleID, version: offer.version, build: offer.build, from: [.goAhead],
+                                                       to: offer.onlyIfIdle ? .failed : .deferred,
+                                                       note: "\(app.appVersion) stays: its install couldn't be asked for. \(why)",
+                                                       offeredAt: offer.offeredAt)
+            if takenBack == true { await system.databaseChanged() }
+            throw error
+        }
     }
 
     private static func key(_ offer: UpdateOffer) -> String { "\(offer.version) \(offer.build ?? "") \(offer.state.rawValue)" }

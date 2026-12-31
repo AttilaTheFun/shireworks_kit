@@ -230,6 +230,25 @@ deferral of such an offer counts as declined. It never replaces an ordinary
 offer the app has yet to answer or put off (`makeOffer` answers nil), and
 one declined doesn't skip the build: an ordinary offer of it is still made.
 
+**How long an install may take** (0.8.0, migration 8,
+`offers.replace_within`): an offer may say how many seconds after the app's
+go-ahead (its request's `requested_at`) its install may still replace the
+app (`makeOffer(…, replaceWithin: 240)`, `offerRollback` too). Whoever makes
+the offer holds to it: later, nothing is replaced and the app is opened
+again. An app that has something open it again, should the install never
+come, reads `UpdateOffer.replaceWithin` in its handler, before it answers,
+and waits that long and a little more. Nil is not said (an older
+Applications, or an offer without it), and less than 60 reads as nil: such
+an app then waits as long as it would without this.
+
+**A go-ahead taken back** (0.8.0): when the install can't be asked for
+(Applications can't be opened), the app stays up and its offer no longer
+says `goAhead`, which nobody would carry out. It is `deferred`, with a note
+saying why, and is asked for again an hour later (the handler or the
+sheet), or goes ahead at `readyToUpdate()`; an offer to go ahead only if
+idle, which never waits, is `failed` with the note. The error is logged as
+before.
+
 **The update sheet**, the answer of an app with no handler (the owner,
 2026-11-24, in place of going ahead at once): an alert saying "<App>
 <version> is ready. Updating quits <App>; Shireworks installs it and opens

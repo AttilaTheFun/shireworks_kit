@@ -363,9 +363,9 @@ public actor AppGroupStore {
     /// it: an app that doesn't answer them takes an older build for no offer, and would never drain (Manager's review
     /// of #16: the store refuses, not each caller).
     ///
-    /// `onlyIfIdle`: as for `makeOffer`, refused with `OnlyIfIdleRefused`.
+    /// `onlyIfIdle`: as for `makeOffer`, refused with `OnlyIfIdleRefused`. `replaceWithin`: as for `makeOffer`.
     public func offerRollback(bundleID: String, version: String, build: String?, offeredBy: String,
-                              restoreState: Bool, onlyIfIdle: Bool = false) throws -> UpdateOffer? {
+                              restoreState: Bool, onlyIfIdle: Bool = false, replaceWithin: Int? = nil) throws -> UpdateOffer? {
         let time = now()
         let offered = AppVersion(version, build: build)
         return try withConnection { connection in
@@ -388,13 +388,14 @@ public actor AppGroupStore {
                     if onlyIfIdle, Self.wouldLoseAWaitingOffer(existing) { return nil }
                 }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
-                                        byPerson: true, kind: .rollback, restoreState: restoreState, onlyIfIdle: onlyIfIdle)
+                                        byPerson: true, kind: .rollback, restoreState: restoreState, onlyIfIdle: onlyIfIdle,
+                                        replaceWithin: replaceWithin)
                 try connection.run("""
                     INSERT OR REPLACE INTO offers (bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at,
-                        requested_by_person, kind, restore_state, only_if_idle)
-                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, 1, 'rollback', ?7, ?8)
+                        requested_by_person, kind, restore_state, only_if_idle, replace_within)
+                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, 1, 'rollback', ?7, ?8, ?9)
                     """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, restoreState ? 1 : 0,
-                    onlyIfIdle ? 1 : 0)
+                    onlyIfIdle ? 1 : 0, offer.replaceWithin)
                 return offer
             }
         }
@@ -423,8 +424,11 @@ public actor AppGroupStore {
     /// unless the build installed said it honors that (`honorsOnlyIfIdle`): any other would wait, unsaid. It never
     /// replaces an ordinary offer the app has yet to answer or put off (nil), and once declined it stands in the way of
     /// no ordinary offer of the same build.
+    ///
+    /// `replaceWithin`: how many seconds after the go-ahead the install may still replace the app
+    /// (`UpdateOffer.replaceWithin`). Whoever says it must hold to it.
     public func makeOffer(bundleID: String, version: String, build: String?, offeredBy: String,
-                          byPerson: Bool = false, onlyIfIdle: Bool = false) throws -> UpdateOffer? {
+                          byPerson: Bool = false, onlyIfIdle: Bool = false, replaceWithin: Int? = nil) throws -> UpdateOffer? {
         let time = now()
         let offered = AppVersion(version, build: build)
         return try withConnection { connection in
@@ -454,13 +458,13 @@ public actor AppGroupStore {
                     }
                 }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
-                                        byPerson: byPerson, onlyIfIdle: onlyIfIdle)
+                                        byPerson: byPerson, onlyIfIdle: onlyIfIdle, replaceWithin: replaceWithin)
                 try connection.run("""
                     INSERT OR REPLACE INTO offers (bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at,
-                        requested_by_person, only_if_idle)
-                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, ?7, ?8)
+                        requested_by_person, only_if_idle, replace_within)
+                    VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?6, ?7, ?8, ?9)
                     """, bundleID, version, build, offer.state.rawValue, offeredBy, time.timeIntervalSince1970, byPerson ? 1 : 0,
-                    onlyIfIdle ? 1 : 0)
+                    onlyIfIdle ? 1 : 0, offer.replaceWithin)
                 return offer
             }
         }
@@ -535,7 +539,7 @@ public actor AppGroupStore {
     }
 
     private static let offerColumns =
-        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person, kind, restore_state, only_if_idle"
+        "bundle_id, version, build, state, note, bundle_path, offered_by, offered_at, updated_at, bundle_sha256, bundle_name, requested_by_person, kind, restore_state, only_if_idle, replace_within"
 
     private static func offer(_ bundleID: String, _ connection: Connection) throws -> UpdateOffer? {
         try connection.query("SELECT \(offerColumns) FROM offers WHERE bundle_id = ?1", bundleID, row: offer).first
@@ -548,7 +552,9 @@ public actor AppGroupStore {
                     offeredBy: row.text(6) ?? "",
                     offeredAt: Date(timeIntervalSince1970: row.double(7)), updatedAt: Date(timeIntervalSince1970: row.double(8)),
                     byPerson: row.int(11) == 1, kind: UpdateOffer.Kind(rawValue: row.text(12) ?? "") ?? .update,
-                    restoreState: row.int(13) == 1, onlyIfIdle: row.int(14) == 1)
+                    restoreState: row.int(13) == 1, onlyIfIdle: row.int(14) == 1,
+                    // Null reads as 0: not said, as anything under a minute.
+                    replaceWithin: row.int(15))
     }
 
     private static func requests(_ connection: Connection) throws -> [InstallRequest] {

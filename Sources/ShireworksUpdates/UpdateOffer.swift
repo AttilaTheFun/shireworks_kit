@@ -14,7 +14,9 @@ public struct UpdateOffer: Sendable, Equatable {
         /// The app said go ahead: it asks Applications to install and quits.
         case goAhead
         /// The app will say when (`AppUpdates.readyToUpdate()`); or, after
-        /// the update sheet's Later, it asks again in an hour.
+        /// the update sheet's Later, it asks again in an hour. With a
+        /// `note`, a go-ahead taken back (Applications couldn't be opened),
+        /// which is asked for again in an hour, or at `readyToUpdate()`.
         case deferred
         /// The app won't take this version; the next newer one is offered.
         case declined
@@ -50,7 +52,7 @@ public struct UpdateOffer: Sendable, Equatable {
     public var version: String
     public var build: String?
     public var state: State
-    /// Why it was declined, or why it failed.
+    /// Why it was declined, why it failed, or why its go-ahead was taken back.
     public var note: String?
     /// What's handed over (`handedOver`), in the app group's container, for
     /// an app that installs itself: the verified, unpacked app; or, for an
@@ -78,10 +80,18 @@ public struct UpdateOffer: Sendable, Equatable {
     /// Only if the app is idle: it goes ahead now, or declines, saying what it is doing; it never waits for its work to
     /// end. Offered only to an app that said it honors this (`AppUpdates.register(autoUpdate:honorsOnlyIfIdle:)`).
     public var onlyIfIdle: Bool
+    /// How many seconds after the app's go-ahead (its install request's time) Applications may still replace it; after
+    /// that it doesn't. An app that opens itself again when an install doesn't come waits this long and a little more.
+    /// Nil: not said (an Applications from before 0.8.0 of this package). Less than `shortestReplaceWithin` counts as not said.
+    public let replaceWithin: Int?
+
+    /// The least `replaceWithin` that says anything: a shorter one leaves no time to install.
+    public static let shortestReplaceWithin = 60
 
     public init(bundleID: String, version: String, build: String?, state: State = .offered, note: String? = nil, bundle: URL? = nil,
                 bundleSHA256: String? = nil, bundleName: String? = nil, offeredBy: String, offeredAt: Date, updatedAt: Date? = nil,
-                byPerson: Bool = false, kind: Kind = .update, restoreState: Bool = false, onlyIfIdle: Bool = false) {
+                byPerson: Bool = false, kind: Kind = .update, restoreState: Bool = false, onlyIfIdle: Bool = false,
+                replaceWithin: Int? = nil) {
         self.bundleID = bundleID
         self.version = version
         self.build = build
@@ -97,6 +107,7 @@ public struct UpdateOffer: Sendable, Equatable {
         self.kind = kind
         self.restoreState = kind == .rollback && restoreState
         self.onlyIfIdle = onlyIfIdle
+        self.replaceWithin = replaceWithin.flatMap { $0 < Self.shortestReplaceWithin ? nil : $0 }
     }
 
     public var appVersion: AppVersion { AppVersion(version, build: build) }
@@ -150,7 +161,8 @@ public enum UpdateDecision: Sendable, Equatable {
     }
 }
 
-/// An app's handler of offers: asked once an offer, on the main actor.
+/// An app's handler of offers: asked once an offer, on the main actor (again an hour after a go-ahead was taken back, as
+/// Applications couldn't be opened).
 public typealias AutoUpdateHandler = @MainActor @Sendable (UpdateOffer) async -> UpdateDecision
 
 /// An app's own install of an offer it said `installMyself` to: called with

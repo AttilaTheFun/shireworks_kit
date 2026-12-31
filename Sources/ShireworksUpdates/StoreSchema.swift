@@ -87,6 +87,11 @@ enum StoreSchema {
         ALTER TABLE offers ADD COLUMN only_if_idle INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE apps ADD COLUMN honors_only_if_idle_version TEXT;
         """,
+        // 8: how many seconds after an app's go-ahead its install may still replace it (shireworks_kit 0.8.0): null, not
+        // said, for an offer from before.
+        """
+        ALTER TABLE offers ADD COLUMN replace_within INTEGER;
+        """,
     ]
 
     /// Write-ahead logging, so one app reads while another writes (the mode
