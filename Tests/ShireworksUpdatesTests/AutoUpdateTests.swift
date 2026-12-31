@@ -724,6 +724,33 @@ final class AutoUpdateTests: XCTestCase {
         XCTAssertEqual(offer?.replaceWithin, 240)
     }
 
+    // MARK: Which offers give way (0.8.0)
+
+    /// What an offer says beforehand is what makeOffer then does: every state, an older, the same and a newer build, asked by a
+    /// person or not, only if idle or not, over an offer of either kind.
+    func testAnOfferSaysBeforehandWhetherItGivesWay() async throws {
+        let store = store()
+        try await installedHonoring(store, running: "0.39.2")
+        var gaveWay = 0
+        for state in UpdateOffer.State.allCases {
+            for version in ["0.40.0", "0.40.1", "0.40.2"] {
+                for ways in 0..<8 {
+                    let (byPerson, onlyIfIdle, wasOnlyIfIdle) = (ways & 1 != 0, ways & 2 != 0, ways & 4 != 0)
+                    try await store.removeOffer(bundleID: visor)
+                    _ = try await store.makeOffer(bundleID: visor, version: version, build: "1", offeredBy: "com.example.Shireworks", onlyIfIdle: wasOnlyIfIdle)
+                    _ = try await store.moveOffer(bundleID: visor, version: version, build: "1", from: [.offered], to: state)
+                    let existing = try await store.offer(bundleID: visor)
+                    let said = existing?.givesWay(to: AppVersion("0.40.1", build: "1"), byPerson: byPerson, onlyIfIdle: onlyIfIdle)
+                    let made = try await store.makeOffer(bundleID: visor, version: "0.40.1", build: "1", offeredBy: "com.example.Shireworks",
+                                                         byPerson: byPerson, onlyIfIdle: onlyIfIdle)
+                    XCTAssertEqual(said, made != nil, "\(state) \(version) \(ways)")
+                    if made != nil { gaveWay += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(gaveWay, 0)
+    }
+
     // MARK: A go-ahead taken back (0.8.0)
 
     /// Applications can't be opened: the app stays, and the handler is asked again an hour later, not before.

@@ -1,0 +1,1 @@
+- **An offer says whether it gives way to a new one**: `UpdateOffer.givesWay(to:byPerson:onlyIfIdle:)`, the rule `AppGroupStore.makeOffer` goes by, so an Applications that downloads a build before it offers it can ask first. Nothing else changes.

@@ -117,6 +117,23 @@ public struct UpdateOffer: Sendable, Equatable {
         kind == .rollback ? appVersion < running : running < appVersion
     }
 
+    /// Whether this offer gives way to one of `offered`, an update: what `AppGroupStore.makeOffer` goes by, for an Applications
+    /// that readies a build before it offers it to know that it can.
+    ///
+    /// A settled offer of an older build does; any other of an older build too, unless it is under way (a deferred one is
+    /// offered again as the newer build). One of this build or a newer one stands, but for a person's asking again for this
+    /// build, and for one declined only because the app was busy.
+    public func givesWay(to offered: AppVersion, byPerson: Bool = false, onlyIfIdle: Bool = false) -> Bool {
+        if onlyIfIdle, isLostToOneOnlyIfIdle { return false }
+        if appVersion < offered { return [.offered, .deferred, .declined, .installed, .failed].contains(state) }
+        let wasBusy = self.onlyIfIdle && state == .declined && !onlyIfIdle
+        return (byPerson || wasBusy) && appVersion == offered && [.offered, .deferred, .declined, .failed].contains(state)
+    }
+
+    /// Whether an `onlyIfIdle` offer would lose it: the app has yet to answer it or put it off, so it may be finishing its work
+    /// for it already, and would only decline the new one.
+    var isLostToOneOnlyIfIdle: Bool { !onlyIfIdle && [.offered, .deferred].contains(state) }
+
     /// Whether `running` is what it offered, once it's under way: an update's build or a newer one; a rollback's
     /// build exactly.
     public func isInstalled(by running: AppVersion) -> Bool {
