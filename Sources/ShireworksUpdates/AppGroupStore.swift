@@ -351,12 +351,6 @@ public actor AppGroupStore {
             .first.flatMap { $0 } == installed.description
     }
 
-    /// Whether an `onlyIfIdle` offer would take the place of one the app has yet to answer or put off: that one may have
-    /// the app finishing its work already, and declining the new one would lose it.
-    private static func wouldLoseAWaitingOffer(_ existing: UpdateOffer) -> Bool {
-        !existing.onlyIfIdle && [.offered, .deferred].contains(existing.state)
-    }
-
     /// Offers an app an older build to roll back to (a person's asking, in Shireworks), replacing its offer unless one is
     /// under way (gone ahead, handed over, installing): the offer made, or nil. Refused (`RollbackRefused`) unless the
     /// build installed is one that said it answers rollbacks (`answersRollbacks`), and the build offered is older than
@@ -385,7 +379,7 @@ public actor AppGroupStore {
                 }
                 if let existing = try Self.offer(bundleID, connection) {
                     guard [.offered, .deferred, .declined, .installed, .failed].contains(existing.state) else { return nil }
-                    if onlyIfIdle, Self.wouldLoseAWaitingOffer(existing) { return nil }
+                    if onlyIfIdle, existing.isLostToOneOnlyIfIdle { return nil }
                 }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
                                         byPerson: true, kind: .rollback, restoreState: restoreState, onlyIfIdle: onlyIfIdle,
@@ -423,7 +417,8 @@ public actor AppGroupStore {
     /// `onlyIfIdle`: the app goes ahead now or declines, never waiting for its work to end. Refused (`OnlyIfIdleRefused`)
     /// unless the build installed said it honors that (`honorsOnlyIfIdle`): any other would wait, unsaid. It never
     /// replaces an ordinary offer the app has yet to answer or put off (nil), and once declined it stands in the way of
-    /// no ordinary offer of the same build.
+    /// no ordinary offer of the same build. Which offers give way to a new one is `UpdateOffer.givesWay`'s to say, which an
+    /// Applications can ask beforehand.
     ///
     /// `replaceWithin`: how many seconds after the go-ahead the install may still replace the app
     /// (`UpdateOffer.replaceWithin`). Whoever says it must hold to it.
@@ -442,20 +437,7 @@ public actor AppGroupStore {
                     }
                 }
                 if let existing = try Self.offer(bundleID, connection) {
-                    if onlyIfIdle, Self.wouldLoseAWaitingOffer(existing) { return nil }
-                    // A settled offer of an older build is replaced; any other
-                    // of an older build too, once that build is overtaken (a
-                    // deferred one is offered again as the newer build).
-                    // One of this build or newer stands, but for a person's
-                    // asking again for this build, and for one declined only
-                    // because the app was busy.
-                    if existing.appVersion < offered {
-                        guard [.offered, .deferred, .declined, .installed, .failed].contains(existing.state) else { return nil }
-                    } else {
-                        let wasBusy = existing.onlyIfIdle && existing.state == .declined && !onlyIfIdle
-                        guard byPerson || wasBusy, existing.appVersion == offered,
-                              [.offered, .deferred, .declined, .failed].contains(existing.state) else { return nil }
-                    }
+                    guard existing.givesWay(to: offered, byPerson: byPerson, onlyIfIdle: onlyIfIdle) else { return nil }
                 }
                 let offer = UpdateOffer(bundleID: bundleID, version: version, build: build, offeredBy: offeredBy, offeredAt: time,
                                         byPerson: byPerson, onlyIfIdle: onlyIfIdle, replaceWithin: replaceWithin)
